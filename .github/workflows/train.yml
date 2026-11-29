@@ -14,6 +14,10 @@ on:
       - "requirements.txt"
       - "Dockerfile"
       - ".github/workflows/train.yml"
+  # Continuous training: Grafana's performance and drift alerts call the GitHub API
+  # (infra/monitoring/grafana/alerting/alerts.yml), at most once a day
+  repository_dispatch:
+    types: [retrain]
   workflow_dispatch:
     inputs:
       force:
@@ -70,6 +74,13 @@ jobs:
           # so later runs only download what changed
           dvc cache dir --local "$HOME/.cache/dvc/${{ github.event.repository.name }}"
 
+      - name: Say which alert asked for it
+        if: github.event_name == 'repository_dispatch'
+        env:
+          ALERTS: ${{ github.event.client_payload.alerts }}
+        run: |
+          echo "Retraining because of the alert(s): $ALERTS" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Pull data
         # Outputs missing from the remote (e.g. someone forgot `dvc push`) are not an
         # error: dvc repro rebuilds them below and dvc push uploads them
@@ -86,13 +97,17 @@ jobs:
           MLFLOW_TRACKING_URI: http://10.17.0.218:5000
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-          FORCE: ${{ inputs.force }}
+          # An alert retrains even if nothing changed: DVC alone would skip the train stage
+          FORCE: ${{ inputs.force || github.event_name == 'repository_dispatch' }}
         run: |
-          if [ "$FORCE" = "true" ]; then cmd="dvc repro --force --single-item train"; else cmd="dvc repro"; fi
+          # First bring every stage up to date (this rebuilds outputs missing from the remote,
+          # e.g. the feature tables train needs). Then, if forced, retrain even if unchanged
+          cmd="dvc repro"
+          if [ "$FORCE" = "true" ]; then cmd="$cmd && dvc repro --force --single-item train"; fi
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER=runner \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -v "$PWD:$PWD" -v "$HOME/.cache/dvc:$HOME/.cache/dvc" -w "$PWD" \
-            flight-delay-train $cmd
+            flight-delay-train sh -c "$cmd"
 
       - name: Push outputs
         run: dvc push

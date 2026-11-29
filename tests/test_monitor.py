@@ -47,13 +47,14 @@ def test_metrics_cover_live_requests_only(monkeypatch):
     live.save_request("sandbox-1", "sandbox", flights(300, carrier="DL"), ["on_time"] * 300)
     reference = drift.reference(flights(300, carrier="DL").assign(label="severe_delay",
                                                                    prediction="severe_delay"))
-    monkeypatch.setattr(main, "production_reference", lambda: reference)
+    monkeypatch.setattr(main, "production_model", lambda: (7, reference))
 
     values = metrics(main.LiveMetrics().collect())
 
     assert values["flight_live_flights"] == 300
     assert values["flight_labelled_flights"] == 300
     assert values["flight_accuracy"] == 1
+    assert values["flight_production_version"] == 7
     assert values["flight_macro_f1_by_airline"] == {"AA": pytest.approx(1 / 3)}  # 1 of 3 classes
     # Live is all AA and on time, the reference all DL and severe: clear drift
     assert values["flight_drift_psi"]["OP_UNIQUE_CARRIER"] > 0.25
@@ -62,3 +63,11 @@ def test_metrics_cover_live_requests_only(monkeypatch):
 
 def test_metrics_without_traffic():
     assert metrics(main.LiveMetrics().collect()) == {"flight_live_flights": 0}
+
+
+def test_api_metrics_are_served_with_latencies_up_to_30_s(client):
+    # /metrics must not be empty (Feast once made it so), and the dashboard and the slow-API
+    # alert need latency buckets above 1 s, up to the leaderboard's 30 s timeout
+    client.get("/health")
+    assert 'http_request_duration_seconds_bucket{handler="/health",le="30.0"' in \
+        client.get("/metrics").text
