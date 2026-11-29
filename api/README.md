@@ -90,7 +90,7 @@ Environment variables, read at startup:
 | Variable | Default | Meaning |
 |---|---|---|
 | `MODEL_URI` | `models:/flight-delay@production` | Model to serve: the version the `@production` alias points to |
-| `MLFLOW_TRACKING_URI` | – | MLflow server, `http://10.17.0.167:5000` |
+| `MLFLOW_TRACKING_URI` | – | MLflow server, `http://10.17.0.218:5000` |
 | `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | – | MLflow login |
 | `DATA_DIR` | `/data` in the image, `.` otherwise | Folder for `live.db`; on VM2 the Docker volume `flight-delay-data` |
 
@@ -123,7 +123,7 @@ Build from the **repository root** (the code is imported as the `api` package):
 ```bash
 docker build -f api/Dockerfile -t flight-delay-api .
 docker run -d --name flight-delay-api -p 8000:8000 \
-  -e MLFLOW_TRACKING_URI=http://10.17.0.167:5000 \
+  -e MLFLOW_TRACKING_URI=http://10.17.0.218:5000 \
   -e MLFLOW_TRACKING_USERNAME=... -e MLFLOW_TRACKING_PASSWORD=... \
   flight-delay-api
 ```
@@ -160,7 +160,7 @@ to by its SHA. See [.github/workflows/README.md](../.github/workflows/README.md)
 
 Every merge into `main` is deployed to VM2 by `deploy.yml`:
 
-**http://10.17.0.156:8080/classify** (docs at `/docs`, status at `/health`)
+**http://10.17.0.217:8080/classify** (docs at `/docs`, status at `/health`)
 
 It serves `models:/flight-delay@production`. **Actions → Promote → Run workflow**
 moves that alias to the `@staging` model and restarts the API with it. How to check the container on VM2: [docs/infrastructure.md](../docs/infrastructure.md#deployment).

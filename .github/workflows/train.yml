@@ -83,7 +83,7 @@ jobs:
         # DVC cache are mounted at the same paths, so DVC finds its config, cache and
         # dvc.lock as if it ran here. --user keeps the files it writes owned by the runner
         env:
-          MLFLOW_TRACKING_URI: http://10.17.0.167:5000
+          MLFLOW_TRACKING_URI: http://10.17.0.218:5000
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
           FORCE: ${{ inputs.force }}

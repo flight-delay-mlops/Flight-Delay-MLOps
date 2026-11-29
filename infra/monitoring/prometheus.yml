@@ -6,7 +6,7 @@ scrape_configs:
   # Requests, latency and errors of the API (prometheus-fastapi-instrumentator)
   - job_name: api
     static_configs:
-      - targets: ["10.17.0.156:8080"]
+      - targets: ["10.17.0.217:8080"]
 
   # Live performance and drift. Each scrape recomputes the window from live.db, so once a
   # minute is plenty

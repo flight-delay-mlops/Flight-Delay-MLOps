@@ -4,19 +4,23 @@ Everything runs on two DEI VMs, reachable only through the DEI VPN.
 
 | VM                | IP          | Runs                                                        |
 | ----------------- | ----------- | ----------------------------------------------------------- |
-| VM1 (4 CPU, 8 GB) | 10.17.0.167 | MLflow server, DVC store                                    |
-| VM2 (2 CPU, 4 GB) | 10.17.0.156 | GitHub Actions runner `cpu`, the inference API (port 8080), later monitoring |
+| VM1 (4 CPU, 8 GB) | 10.17.0.218 | MLflow server, DVC store                                    |
+| VM2 (2 CPU, 4 GB) | 10.17.0.217 | GitHub Actions runner `cpu`, the inference API (port 8080), later monitoring |
 
 Both run Ubuntu 24.04 with Docker, set up by `infra/setup_vm.sh`. Log in with `ssh admin@<IP>`.
 
+The IPs come from DEI's DHCP and can change when a VM is halted and started again (on 29 Nov
+they moved from .167/.156 to .218/.217). The new IP shows in Xen Orchestra (VM → Network). Then
+replace the old one everywhere: `grep -rn "10.17.0.<old>" --exclude-dir=data .`
+
 ## MLflow
 
-UI and tracking API at http://10.17.0.167:5000 (login required).
+UI and tracking API at http://10.17.0.218:5000 (login required).
 
 To log from Python, set these variables (see `.env.template`):
 
 ```bash
-MLFLOW_TRACKING_URI=http://10.17.0.167:5000
+MLFLOW_TRACKING_URI=http://10.17.0.218:5000
 MLFLOW_TRACKING_USERNAME=...
 MLFLOW_TRACKING_PASSWORD=...
 ```
@@ -94,7 +98,7 @@ docker run --rm --env-file .env -v "$PWD:$PWD" -w "$PWD" --user "$(id -u):$(id -
 
 The inference API ([api/README.md](../api/README.md)) runs on VM2 as the Docker container `flight-delay-api`:
 
-- Endpoint: **http://10.17.0.156:8080/classify** (interactive docs at `/docs`, status at `/health`)
+- Endpoint: **http://10.17.0.217:8080/classify** (interactive docs at `/docs`, status at `/health`)
 - Image: `ghcr.io/flight-delay-mlops/flight-delay-mlops/api:<commit SHA>`, published by CI
 - Model: `models:/flight-delay@production`, loaded from MLflow at startup
 

@@ -1,4 +1,4 @@
-# MLflow tracking server + model registry (runs on VM1, http://10.17.0.167:5000).
+# MLflow tracking server + model registry (runs on VM1, http://10.17.0.218:5000).
 #
 # Needs a .env file next to this one (never commit it) with:
 #   MLFLOW_FLASK_SERVER_SECRET_KEY=<random string>
@@ -29,7 +29,7 @@ services:
       --backend-store-uri sqlite:///mlflow.db
       --artifacts-destination /mlflow/artifacts
       --app-name basic-auth
-      --cors-allowed-origins http://10.17.0.167:5000
+      --cors-allowed-origins http://10.17.0.218:5000
 
 volumes:
   mlflow-data:
