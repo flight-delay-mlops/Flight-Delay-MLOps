@@ -11,8 +11,8 @@ API :8080/metrics ────────────────────�
 - **monitor** ([monitor/main.py](../../monitor/main.py)): on every scrape, reads the leaderboard's
   live requests of the last 24 hours from the API's `live.db` and computes performance and drift.
   Sandbox requests are left out.
-- **Prometheus**: stores every metric over time (90 days). UI at http://10.17.0.156:9090.
-- **Grafana**: the dashboard and the alerts, at http://10.17.0.156:3000 (user `admin`, password in
+- **Prometheus**: stores every metric over time (90 days). UI at http://10.17.0.217:9090.
+- **Grafana**: the dashboard and the alerts, at http://10.17.0.217:3000 (user `admin`, password in
   the `GRAFANA_ADMIN_PASSWORD` secret). Everything in it comes from [grafana/](grafana/), so it is
   versioned like the code: the Prometheus data source, the dashboard "Flight delay service" and
   the alert rules. Changes made by clicking in the UI are lost on redeploy: export the dashboard

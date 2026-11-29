@@ -158,7 +158,7 @@ each model in MLflow, so every model can be traced to its exact code and data.
 
 Runs a published API image on VM2, as the container `flight-delay-api` on port 8080 (8000 inside the container),
 serving the model that MLflow's `@production` alias points to. The endpoint is
-**http://10.17.0.156:8080/classify**.
+**http://10.17.0.217:8080/classify**.
 
 When it runs:
 

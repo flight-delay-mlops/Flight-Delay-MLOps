@@ -30,7 +30,7 @@ jobs:
 
       - name: Move @production to the @staging model
         env:
-          MLFLOW_TRACKING_URI: http://10.17.0.167:5000
+          MLFLOW_TRACKING_URI: http://10.17.0.218:5000
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
         run: python -m src.promote
