@@ -5,13 +5,31 @@ whenever this folder or `monitor/` changes on `main`.
 
 ```
 API (live.db) ──read-only──▶ monitor :9000/metrics ─┐
-API :8080/metrics ──────────────────────────────────┴──▶ Prometheus :9090 ──▶ Grafana (next)
+API :8080/metrics ──────────────────────────────────┴──▶ Prometheus :9090 ──▶ Grafana :3000 ──▶ Discord
 ```
 
 - **monitor** ([monitor/main.py](../../monitor/main.py)): on every scrape, reads the leaderboard's
   live requests of the last 24 hours from the API's `live.db` and computes performance and drift.
   Sandbox requests are left out.
 - **Prometheus**: stores every metric over time (90 days). UI at http://10.17.0.156:9090.
+- **Grafana**: the dashboard and the alerts, at http://10.17.0.156:3000 (user `admin`, password in
+  the `GRAFANA_ADMIN_PASSWORD` secret). Everything in it comes from [grafana/](grafana/), so it is
+  versioned like the code: the Prometheus data source, the dashboard "Flight delay service" and
+  the alert rules. Changes made by clicking in the UI are lost on redeploy: export the dashboard
+  JSON into `grafana/dashboards/` instead.
+
+## Alerts
+
+Sent to the team's Discord channel (webhook in the `GRAFANA_DISCORD_WEBHOOK` secret). Each fires
+only after its condition held for the time shown, so one bad scrape doesn't page anyone.
+
+| Alert | Fires when | For |
+|---|---|---|
+| Live macro-F1 below 0.30 | `flight_macro_f1` < 0.30 (validation is about 0.37) | 2 h |
+| Airline or airport well below overall | a group's macro-F1 is 0.10 below the overall one | 6 h |
+| Drift | any `flight_drift_psi` > 0.25 | 1 h |
+| API error rate | more than 5% of answers are 5xx | 10 min |
+| No traffic | no `/classify` request in the last hour (or the API is down) | 1 h |
 
 ## Metrics
 
