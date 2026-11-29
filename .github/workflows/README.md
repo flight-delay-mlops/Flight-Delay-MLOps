@@ -156,9 +156,9 @@ each model in MLflow, so every model can be traced to its exact code and data.
 
 ## deploy.yml: "is the new version running?"
 
-Runs a published API image on VM2, as the container `flight-delay-api` on port 8000,
+Runs a published API image on VM2, as the container `flight-delay-api` on port 8080 (8000 inside the container),
 serving the model that MLflow's `@production` alias points to. The endpoint is
-**http://10.17.0.156:8000/classify**.
+**http://10.17.0.156:8080/classify**.
 
 When it runs:
 
