@@ -25,6 +25,9 @@ jobs:
       # Read by docker-compose.yml; the monitor needs them for the drift reference
       MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      # Grafana's first login and where its alerts go
+      GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+      GRAFANA_DISCORD_WEBHOOK: ${{ secrets.GRAFANA_DISCORD_WEBHOOK }}
 
     steps:
       - name: Checkout repository

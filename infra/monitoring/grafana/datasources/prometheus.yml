@@ -1,0 +1,8 @@
+# Grafana reads every metric from our Prometheus (same compose network)
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus  # fixed, so the dashboard and the alert rules can point at it
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true

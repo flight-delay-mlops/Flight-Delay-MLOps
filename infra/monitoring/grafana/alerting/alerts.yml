@@ -1,0 +1,141 @@
+# Alert rules and where they go (Discord). Every rule has the same three steps:
+#   A: a PromQL query   B: its last value   C: the threshold that fires the alert
+# A rule fires only after its condition held for `for`, so a single bad scrape is ignored.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: discord
+    receivers:
+      - uid: discord
+        type: discord
+        settings:
+          # Set by docker-compose.yml from the GRAFANA_DISCORD_WEBHOOK secret
+          url: ${DISCORD_WEBHOOK}
+
+policies:
+  - orgId: 1
+    receiver: discord
+    group_by: [alertname]
+    repeat_interval: 12h  # a problem that lasts is repeated twice a day, not every minute
+
+groups:
+  - orgId: 1
+    name: flight-delay
+    folder: Flight delay
+    interval: 1m
+    rules:
+      # Overall performance: validation macro-F1 is about 0.37
+      - uid: low-macro-f1
+        title: Live macro-F1 below 0.30
+        condition: C
+        for: 2h
+        noDataState: OK  # no labelled flights yet is not a performance problem
+        annotations:
+          summary: Live macro-F1 has been below 0.30 for 2 hours ({{ $values.B }}).
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, expr: flight_macro_f1}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: lt, params: [0.30]}}]}
+
+      # Subgroup degradation: an airline or airport 0.10 below the overall macro-F1, even when
+      # the overall number looks fine. One alert per group (the query keeps its label)
+      - uid: subgroup-below-overall
+        title: Airline or airport well below overall macro-F1
+        condition: C
+        for: 6h
+        noDataState: OK
+        annotations:
+          summary: "{{ $labels.airline }}{{ $labels.origin }} is {{ $values.B }} below the overall macro-F1."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model:
+              refId: A
+              expr: >-
+                (scalar(flight_macro_f1) - flight_macro_f1_by_airline)
+                or (scalar(flight_macro_f1) - flight_macro_f1_by_origin)
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [0.10]}}]}
+
+      # Drift of any watched column (inputs, predictions or true labels)
+      - uid: drift
+        title: Drift (PSI above 0.25)
+        condition: C
+        for: 1h
+        noDataState: OK  # no reference for the @production model yet
+        annotations:
+          summary: "{{ $labels.column }} has drifted: PSI {{ $values.B }}."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, expr: flight_drift_psi}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [0.25]}}]}
+
+      # The API answers with server errors
+      - uid: api-errors
+        title: API error rate above 5%
+        condition: C
+        for: 10m
+        noDataState: OK
+        annotations:
+          summary: "{{ $values.B }} of the API's answers are server errors."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model:
+              refId: A
+              expr: >-
+                sum(rate(http_requests_total{status="5xx"}[5m]))
+                / sum(rate(http_requests_total[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [0.05]}}]}
+
+      # The leaderboard stopped reaching us: no /classify request in the last hour.
+      # No data here means the API itself is down, which is just as bad
+      - uid: no-traffic
+        title: No /classify requests for an hour
+        condition: C
+        for: 1h
+        noDataState: Alerting
+        annotations:
+          summary: The API got no /classify request in the last hour. Is it up and reachable?
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, expr: 'sum(increase(http_requests_total{handler="/classify"}[1h]))'}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: lt, params: [1]}}]}

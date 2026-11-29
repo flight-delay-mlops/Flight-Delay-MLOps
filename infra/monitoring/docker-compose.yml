@@ -32,8 +32,27 @@ services:
     volumes:
       - prometheus-data:/prometheus
 
+  # Dashboards and alerts on top of Prometheus, at http://10.17.0.156:3000 (login: admin).
+  # Data source, dashboard and alert rules come from grafana/ (provisioning), not from clicks
+  grafana:
+    build:
+      context: grafana
+      dockerfile_inline: |
+        FROM grafana/grafana:12.1.0
+        COPY . /etc/grafana/provisioning/
+    restart: unless-stopped
+    environment:
+      # Only used the first time Grafana starts; after that it lives in grafana-data
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      DISCORD_WEBHOOK: ${GRAFANA_DISCORD_WEBHOOK}
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+
 volumes:
   # Created by the API's deployment (deploy.yml), so compose must not make its own
   flight-delay-data:
     external: true
   prometheus-data:
+  grafana-data:
