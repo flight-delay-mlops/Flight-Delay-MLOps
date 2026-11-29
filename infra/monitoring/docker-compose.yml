@@ -15,6 +15,15 @@ services:
     volumes:
       - flight-delay-data:/data:ro  # the API's live.db, read-only
 
+  # CPU, memory and disk of VM2 itself (the host's / is mounted read-only)
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    command: [--path.rootfs=/host]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+
   # Stores every metric over time. UI and queries at http://10.17.0.217:9090
   prometheus:
     build:
@@ -45,6 +54,10 @@ services:
       # Only used the first time Grafana starts; after that it lives in grafana-data
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       DISCORD_WEBHOOK: ${GRAFANA_DISCORD_WEBHOOK}
+      GITHUB_TOKEN: ${GRAFANA_GITHUB_TOKEN}
+      # Anyone on the DEI network can look at the dashboard without logging in, but not edit it
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     ports:
       - "3000:3000"
     volumes:
