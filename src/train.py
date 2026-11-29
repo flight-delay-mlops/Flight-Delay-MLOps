@@ -11,6 +11,7 @@ from mlflow import MlflowClient
 from mlflow.exceptions import MlflowException
 from sklearn.metrics import accuracy_score, f1_score
 
+from monitor import drift
 from src.features import BASE_PATH, add_offline_features
 from src.models import BASELINES, CATEGORIES, COLUMNS, WeightedDecision, build_model
 from src.prepare import LABELS
@@ -127,6 +128,10 @@ def main():
         mlflow.log_metrics(metrics)
         confusion = pd.crosstab(y_val, y_pred, rownames=["true"], colnames=["predicted"])
         mlflow.log_text(confusion.to_csv(), "confusion_matrix.csv")
+        # What the monitor compares live flights against: how the validation flights, their
+        # labels and this model's answers are spread (monitor/drift.py)
+        watched = val[[column for column in drift.COLUMNS if column in val]]
+        mlflow.log_dict(drift.reference(watched.assign(prediction=y_pred)), drift.REFERENCE)
         # Where the API's feature store starts from; it downloads it with the model
         mlflow.log_artifact(BASE_PATH)
         # code_paths: the saved model carries src/ with it. The TensorFlow trees need fdt.py and

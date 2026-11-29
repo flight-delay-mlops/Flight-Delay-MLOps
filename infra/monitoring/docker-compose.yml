@@ -1,0 +1,39 @@
+# Monitoring on VM2, next to the API. Started by .github/workflows/monitoring.yml, or by hand
+# from the repository root:
+#   docker compose -f infra/monitoring/docker-compose.yml -p monitoring up -d --build
+services:
+  # Computes live performance and drift from what the API stored (monitor/main.py)
+  monitor:
+    build:
+      context: ../..
+      dockerfile: monitor/Dockerfile
+    restart: unless-stopped
+    environment:
+      MLFLOW_TRACKING_URI: http://10.17.0.167:5000
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD}
+    volumes:
+      - flight-delay-data:/data:ro  # the API's live.db, read-only
+
+  # Stores every metric over time. UI and queries at http://10.17.0.156:9090
+  prometheus:
+    build:
+      context: .
+      # The config goes inside the image, so the container doesn't depend on the runner's checkout
+      dockerfile_inline: |
+        FROM prom/prometheus:v3.5.0
+        COPY prometheus.yml /etc/prometheus/prometheus.yml
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=90d
+    ports:
+      - "9090:9090"
+    volumes:
+      - prometheus-data:/prometheus
+
+volumes:
+  # Created by the API's deployment (deploy.yml), so compose must not make its own
+  flight-delay-data:
+    external: true
+  prometheus-data:

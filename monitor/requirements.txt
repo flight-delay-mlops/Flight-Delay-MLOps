@@ -1,0 +1,7 @@
+# Same pandas and scikit-learn as requirements.txt; mlflow-skinny is MLflow's client without the
+# server and the ML libraries, enough to read the drift reference from the registry
+pandas==2.3.3
+scikit-learn==1.7.2
+mlflow-skinny==3.17.1
+# Below 0.25 because feast (API and training) needs it, and CI installs both together
+prometheus-client==0.24.1
