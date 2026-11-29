@@ -1,0 +1,50 @@
+# Deploys the monitoring stack (infra/monitoring) on VM2 when it changes on main, or by hand.
+name: Monitoring
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - monitor/**
+      - infra/monitoring/**
+      - .github/workflows/monitoring.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # VM2's runner, where the API and its live.db volume are
+    runs-on: [self-hosted, Linux, X64, deploy]
+    timeout-minutes: 15
+    concurrency:
+      group: monitoring
+      cancel-in-progress: false
+    env:
+      # Read by docker-compose.yml; the monitor needs them for the drift reference
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      # Grafana's first login and where its alerts go
+      GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+      GRAFANA_DISCORD_WEBHOOK: ${{ secrets.GRAFANA_DISCORD_WEBHOOK }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start or update the stack
+        # Rebuilds what changed and recreates only those containers
+        run: docker compose -f infra/monitoring/docker-compose.yml -p monitoring up -d --build
+
+      - name: Check Prometheus reaches both targets
+        run: |
+          for i in $(seq 30); do
+            down=$(curl -s localhost:9090/api/v1/targets | python3 -c \
+              "import json,sys; print([t['labels']['job'] for t in json.load(sys.stdin)['data']['activeTargets'] if t['health'] != 'up'])")
+            [ "$down" = "[]" ] && { echo "All targets up"; exit 0; }
+            sleep 10
+          done
+          echo "::error::Targets still down: $down"
+          docker compose -p monitoring logs --tail 50 monitor
+          exit 1
