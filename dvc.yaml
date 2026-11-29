@@ -21,6 +21,7 @@ stages:
     deps:
       - src/train.py
       - src/models.py
+      - monitor/drift.py
       - src/fdt.py
       - src/forest.py
       - src/features.py

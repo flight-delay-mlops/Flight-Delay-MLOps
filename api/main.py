@@ -7,6 +7,7 @@ import mlflow.pyfunc
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from mlflow.exceptions import MlflowException
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from api import features, live
 from api.errors import (
@@ -51,6 +52,9 @@ app.add_exception_handler(InputRejectedError, handle_input_rejected)
 app.add_exception_handler(ModelNotLoadedError, handle_model_not_loaded)
 app.add_exception_handler(Exception, handle_unexpected_error)
 app.state.model = None
+# GET /metrics: request counts, latencies and status codes, read by Prometheus
+# (infra/monitoring). Live performance and drift come from the monitor, not from here
+Instrumentator().instrument(app).expose(app, include_in_schema=False)
 
 
 # HEAD too: some uptime checkers only ask for the headers

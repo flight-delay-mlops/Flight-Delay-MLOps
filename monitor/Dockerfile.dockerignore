@@ -1,0 +1,5 @@
+# Only the monitor's code goes into its image (see api/Dockerfile.dockerignore)
+*
+!monitor/
+monitor/**/__pycache__
+monitor/Dockerfile*
