@@ -100,11 +100,14 @@ jobs:
           # An alert retrains even if nothing changed: DVC alone would skip the train stage
           FORCE: ${{ inputs.force || github.event_name == 'repository_dispatch' }}
         run: |
-          if [ "$FORCE" = "true" ]; then cmd="dvc repro --force --single-item train"; else cmd="dvc repro"; fi
+          # First bring every stage up to date (this rebuilds outputs missing from the remote,
+          # e.g. the feature tables train needs). Then, if forced, retrain even if unchanged
+          cmd="dvc repro"
+          if [ "$FORCE" = "true" ]; then cmd="$cmd && dvc repro --force --single-item train"; fi
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER=runner \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -v "$PWD:$PWD" -v "$HOME/.cache/dvc:$HOME/.cache/dvc" -w "$PWD" \
-            flight-delay-train $cmd
+            flight-delay-train sh -c "$cmd"
 
       - name: Push outputs
         run: dvc push
