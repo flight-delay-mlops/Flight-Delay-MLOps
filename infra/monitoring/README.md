@@ -5,31 +5,47 @@ whenever this folder or `monitor/` changes on `main`.
 
 ```
 API (live.db) ──read-only──▶ monitor :9000/metrics ─┐
-API :8080/metrics ──────────────────────────────────┴──▶ Prometheus :9090 ──▶ Grafana :3000 ──▶ Discord
+API :8080/metrics ──────────────────────────────────┤
+node-exporter :9100 (VM2's CPU, memory, disk) ──────┴──▶ Prometheus :9090 ──▶ Grafana :3000 ──▶ Discord
+                                                                                           └──▶ GitHub: retrain
 ```
 
 - **monitor** ([monitor/main.py](../../monitor/main.py)): on every scrape, reads the leaderboard's
   live requests of the last 24 hours from the API's `live.db` and computes performance and drift.
   Sandbox requests are left out.
+- **node-exporter**: CPU, memory and disk of VM2, which has 4 GB for the API, this stack and the
+  CI runner.
 - **Prometheus**: stores every metric over time (90 days). UI at http://10.17.0.217:9090.
 - **Grafana**: the dashboard and the alerts, at http://10.17.0.217:3000 (user `admin`, password in
-  the `GRAFANA_ADMIN_PASSWORD` secret). Everything in it comes from [grafana/](grafana/), so it is
+  the `GRAFANA_ADMIN_PASSWORD` secret; anyone on the DEI network can view without logging in, but
+  not edit). The password is only read the first time Grafana starts. Everything in it comes from [grafana/](grafana/), so it is
   versioned like the code: the Prometheus data source, the dashboard "Flight delay service" and
   the alert rules. Changes made by clicking in the UI are lost on redeploy: export the dashboard
   JSON into `grafana/dashboards/` instead.
 
 ## Alerts
 
-Sent to the team's Discord channel (webhook in the `GRAFANA_DISCORD_WEBHOOK` secret). Each fires
+All go to the team's Discord channel (webhook in the `GRAFANA_DISCORD_WEBHOOK` secret). Each fires
 only after its condition held for the time shown, so one bad scrape doesn't page anyone.
 
-| Alert | Fires when | For |
-|---|---|---|
-| Live macro-F1 below 0.30 | `flight_macro_f1` < 0.30 (validation is about 0.37) | 2 h |
-| Airline or airport well below overall | a group's macro-F1 is 0.10 below the overall one | 6 h |
-| Drift | any `flight_drift_psi` > 0.25 | 1 h |
-| API error rate | more than 5% of answers are 5xx | 10 min |
-| No traffic | no `/classify` request in the last hour (or the API is down) | 1 h |
+| Alert | Fires when | For | Retrains |
+|---|---|---|---|
+| Live macro-F1 below 0.30 | `flight_macro_f1` < 0.30 (validation is about 0.37) | 2 h | yes |
+| Airline or airport well below overall | a group's macro-F1 is 0.10 below the overall one | 6 h | yes |
+| Drift | any `flight_drift_psi` > 0.25 | 1 h | yes |
+| API error rate | more than 5% of answers are 5xx | 10 min | |
+| No traffic | no `/classify` request in the last hour (or the API is down) | 1 h | |
+| Service down | Prometheus can't scrape the API, the monitor or node-exporter | 5 min | |
+| VM2 memory | above 90% | 10 min | |
+| VM2 disk | above 85% | 30 min | |
+
+**Retraining (continuous training).** The model alerts also call the GitHub API
+(`repository_dispatch`, event `retrain`) with a fine-grained token in the `GRAFANA_GITHUB_TOKEN`
+secret (this repository only, Contents: read and write). That starts
+[train.yml](../../.github/workflows/train.yml), which retrains even when nothing changed, and the
+quality gate decides whether the new model becomes `@staging`. At most one retrain a day: the
+route repeats every 24 hours, and an alert resolving doesn't call GitHub. Infrastructure problems
+only go to Discord, since retraining can't fix them.
 
 ## Metrics
 
@@ -54,5 +70,5 @@ reference existed have none, so their drift metrics are missing until a newer mo
 ```bash
 docker compose -f infra/monitoring/docker-compose.yml -p monitoring up -d --build   # start or update
 docker compose -p monitoring logs --tail 50 monitor                                # monitor log
-curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"'                # both "up"?
+curl -s localhost:9090/api/v1/targets | grep -o '"health":"[a-z]*"'                # all "up"?
 ```

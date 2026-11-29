@@ -1,4 +1,5 @@
-# Alert rules and where they go (Discord). Every rule has the same three steps:
+# Alert rules and where they go. Every alert goes to Discord. The ones labelled retrain=true
+# (performance and drift) also start a retrain on GitHub. Every rule has the same three steps:
 #   A: a PromQL query   B: its last value   C: the threshold that fires the alert
 # A rule fires only after its condition held for `for`, so a single bad scrape is ignored.
 apiVersion: 1
@@ -13,11 +14,41 @@ contactPoints:
           # Set by docker-compose.yml from the GRAFANA_DISCORD_WEBHOOK secret
           url: ${DISCORD_WEBHOOK}
 
+  # Discord as above, plus a call to the GitHub API that starts train.yml (repository_dispatch)
+  - orgId: 1
+    name: discord-and-retrain
+    receivers:
+      - uid: discord-retrain
+        type: discord
+        settings:
+          url: ${DISCORD_WEBHOOK}
+      - uid: github-retrain
+        type: webhook
+        # Only when an alert starts: its "resolved" message must not retrain again
+        disableResolveMessage: true
+        settings:
+          url: https://api.github.com/repos/flight-delay-mlops/Flight-Delay-MLOps/dispatches
+          httpMethod: POST
+          # Fine-grained token from the GRAFANA_GITHUB_TOKEN secret (docker-compose.yml)
+          authorization_scheme: Bearer
+          authorization_credentials: ${GITHUB_TOKEN}
+          # The body GitHub expects; train.yml shows the alert names in its summary
+          payload:
+            template: >-
+              {"event_type": "retrain", "client_payload": {"alerts":
+              "{{ range .Alerts.Firing }}{{ .Labels.alertname }}. {{ end }}"}}
+
 policies:
   - orgId: 1
     receiver: discord
     group_by: [alertname]
     repeat_interval: 12h  # a problem that lasts is repeated twice a day, not every minute
+    routes:
+      # Performance and drift alerts also retrain, at most once a day
+      - receiver: discord-and-retrain
+        object_matchers: [["retrain", "=", "true"]]
+        group_by: [retrain]
+        repeat_interval: 24h
 
 groups:
   - orgId: 1
@@ -27,6 +58,7 @@ groups:
     rules:
       # Overall performance: validation macro-F1 is about 0.37
       - uid: low-macro-f1
+        labels: {retrain: "true"}
         title: Live macro-F1 below 0.30
         condition: C
         for: 2h
@@ -49,6 +81,7 @@ groups:
       # Subgroup degradation: an airline or airport 0.10 below the overall macro-F1, even when
       # the overall number looks fine. One alert per group (the query keeps its label)
       - uid: subgroup-below-overall
+        labels: {retrain: "true"}
         title: Airline or airport well below overall macro-F1
         condition: C
         for: 6h
@@ -74,6 +107,7 @@ groups:
 
       # Drift of any watched column (inputs, predictions or true labels)
       - uid: drift
+        labels: {retrain: "true"}
         title: Drift (PSI above 0.25)
         condition: C
         for: 1h
@@ -139,3 +173,68 @@ groups:
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: B,
                     conditions: [{evaluator: {type: lt, params: [1]}}]}
+
+      # Prometheus can't scrape the API, the monitor or node-exporter: one of them is down
+      - uid: target-down
+        title: Service down
+        condition: C
+        noDataState: OK
+        for: 5m
+        annotations:
+          summary: "{{ $labels.job }} has not answered Prometheus for 5 minutes."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, expr: up}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: lt, params: [1]}}]}
+
+      # VM2 has 4 GB for the API, the monitoring and the CI runner: running out kills the API
+      - uid: memory-high
+        title: VM2 memory above 90%
+        condition: C
+        noDataState: OK  # missing metrics show up as "Service down" instead
+        for: 10m
+        annotations:
+          summary: "VM2 has used {{ $values.B }} of its memory for 10 minutes."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model: {refId: A, expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [0.90]}}]}
+
+      # Docker images, Prometheus data and live.db all grow on the same disk
+      - uid: disk-full
+        title: VM2 disk above 85%
+        condition: C
+        noDataState: OK  # missing metrics show up as "Service down" instead
+        for: 30m
+        annotations:
+          summary: "VM2's disk is {{ $values.B }} full."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model:
+              refId: A
+              expr: 1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [0.85]}}]}

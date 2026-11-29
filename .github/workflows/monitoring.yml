@@ -28,6 +28,8 @@ jobs:
       # Grafana's first login and where its alerts go
       GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
       GRAFANA_DISCORD_WEBHOOK: ${{ secrets.GRAFANA_DISCORD_WEBHOOK }}
+      # Fine-grained token (this repo, Contents: read and write) to start a retrain
+      GRAFANA_GITHUB_TOKEN: ${{ secrets.GRAFANA_GITHUB_TOKEN }}
 
     steps:
       - name: Checkout repository
