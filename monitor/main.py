@@ -111,6 +111,11 @@ class LiveMetrics:
     """Computes every metric from live.db each time Prometheus asks for them."""
 
     def collect(self):
+        version, reference = production_model()
+        if version is not None:
+            # On the dashboard, a change of model explains a jump in the other metrics
+            yield gauge("flight_production_version", "Version of the @production model", version)
+
         flights = load_window()
         yield gauge("flight_live_flights", "Live flights received in the window", len(flights))
         if flights.empty:
@@ -127,10 +132,6 @@ class LiveMetrics:
             yield by_group(labelled, "ORIGIN", "origin",
                            labelled.ORIGIN.value_counts().index[:TOP_ORIGINS])
 
-        version, reference = production_model()
-        if version is not None:
-            # On the dashboard, a change of model explains a jump in the other metrics
-            yield gauge("flight_production_version", "Version of the @production model", version)
         if reference is None:
             return
         psi = GaugeMetricFamily("flight_drift_psi", "PSI of live flights against the model's "

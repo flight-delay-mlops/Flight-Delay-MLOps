@@ -13,6 +13,8 @@ contactPoints:
         settings:
           # Set by docker-compose.yml from the GRAFANA_DISCORD_WEBHOOK secret
           url: ${DISCORD_WEBHOOK}
+          # Post as the webhook's own name and avatar (DriftoTron-3000, set in Discord), not "Grafana"
+          use_discord_username: true
 
   # Discord as above, plus a call to the GitHub API that starts train.yml (repository_dispatch)
   - orgId: 1
@@ -22,6 +24,7 @@ contactPoints:
         type: discord
         settings:
           url: ${DISCORD_WEBHOOK}
+          use_discord_username: true
       - uid: github-retrain
         type: webhook
         # Only when an alert starts: its "resolved" message must not retrain again
