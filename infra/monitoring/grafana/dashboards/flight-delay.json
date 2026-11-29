@@ -52,7 +52,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {
@@ -107,7 +107,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {
@@ -157,7 +157,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {
@@ -216,7 +216,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {
@@ -271,7 +271,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {
@@ -326,7 +326,7 @@
             "lastNotNull"
           ]
         },
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none"
       },
       "fieldConfig": {

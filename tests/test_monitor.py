@@ -61,8 +61,11 @@ def test_metrics_cover_live_requests_only(monkeypatch):
     assert values["flight_drift_psi"]["label"] > 0.25
 
 
-def test_metrics_without_traffic():
-    assert metrics(main.LiveMetrics().collect()) == {"flight_live_flights": 0}
+def test_metrics_without_traffic(monkeypatch):
+    # The model's version shows even before the first request
+    monkeypatch.setattr(main, "production_model", lambda: (7, None))
+    assert metrics(main.LiveMetrics().collect()) == {"flight_production_version": 7,
+                                                     "flight_live_flights": 0}
 
 
 def test_api_metrics_are_served_with_latencies_up_to_30_s(client):
