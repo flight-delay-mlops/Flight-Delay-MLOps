@@ -29,7 +29,7 @@ jobs:
     # Shows up under the repo's Deployments, with a history of what was deployed when
     environment:
       name: production
-      url: http://10.17.0.156:8080/docs
+      url: http://10.17.0.217:8080/docs
     # One deployment at a time; a new one waits instead of cancelling a half-done swap
     concurrency:
       group: deploy-production
@@ -41,7 +41,7 @@ jobs:
       TAG: ${{ inputs.image_tag || github.sha }}
       # Passed into the container with `docker run -e NAME` (values never on the command line)
       MODEL_URI: models:/flight-delay@production
-      MLFLOW_TRACKING_URI: http://10.17.0.167:5000
+      MLFLOW_TRACKING_URI: http://10.17.0.218:5000
       MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
 

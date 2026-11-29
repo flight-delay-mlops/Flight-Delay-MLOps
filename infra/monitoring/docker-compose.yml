@@ -9,13 +9,13 @@ services:
       dockerfile: monitor/Dockerfile
     restart: unless-stopped
     environment:
-      MLFLOW_TRACKING_URI: http://10.17.0.167:5000
+      MLFLOW_TRACKING_URI: http://10.17.0.218:5000
       MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME}
       MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD}
     volumes:
       - flight-delay-data:/data:ro  # the API's live.db, read-only
 
-  # Stores every metric over time. UI and queries at http://10.17.0.156:9090
+  # Stores every metric over time. UI and queries at http://10.17.0.217:9090
   prometheus:
     build:
       context: .
@@ -32,7 +32,7 @@ services:
     volumes:
       - prometheus-data:/prometheus
 
-  # Dashboards and alerts on top of Prometheus, at http://10.17.0.156:3000 (login: admin).
+  # Dashboards and alerts on top of Prometheus, at http://10.17.0.217:3000 (login: admin).
   # Data source, dashboard and alert rules come from grafana/ (provisioning), not from clicks
   grafana:
     build:

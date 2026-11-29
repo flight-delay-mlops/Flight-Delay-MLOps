@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **IP** | `10.17.0.156` (VM2, on the DEI network or DEI-VPN) |
+| **IP** | `10.17.0.217` (VM2, on the DEI network or DEI-VPN) |
 | **Port** | `8080` (the container listens on 8000 inside) |
-| **Classification** | `POST http://10.17.0.156:8080/classify` |
-| **True labels** (sent by the leaderboard) | `POST http://10.17.0.156:8080/labels` |
-| **Health check** | `GET http://10.17.0.156:8080/health` |
-| **Interactive docs** | `http://10.17.0.156:8080/docs` |
+| **Classification** | `POST http://10.17.0.217:8080/classify` |
+| **True labels** (sent by the leaderboard) | `POST http://10.17.0.217:8080/labels` |
+| **Health check** | `GET http://10.17.0.217:8080/health` |
+| **Interactive docs** | `http://10.17.0.217:8080/docs` |
 
 No authentication is needed.
 
@@ -18,7 +18,7 @@ The answer has one label per flight, in the same order: `on_time`, `moderate_del
 or `severe_delay`.
 
 ```bash
-curl -X POST http://10.17.0.156:8080/classify \
+curl -X POST http://10.17.0.217:8080/classify \
   -H 'Content-Type: application/json' \
   -d '{"instances": [{"FL_DATE": "2023-07-02", "OP_UNIQUE_CARRIER": "9E",
        "OP_CARRIER_FL_NUM": 4900, "TAIL_NUM": "N307PQ", "ORIGIN": "DTW",
