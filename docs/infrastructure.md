@@ -5,7 +5,7 @@ Everything runs on two DEI VMs, reachable only through the DEI VPN.
 | VM                | IP          | Runs                                                        |
 | ----------------- | ----------- | ----------------------------------------------------------- |
 | VM1 (4 CPU, 8 GB) | 10.17.0.167 | MLflow server, DVC store                                    |
-| VM2 (2 CPU, 4 GB) | 10.17.0.156 | GitHub Actions runner `cpu`, the inference API (port 8000), later monitoring |
+| VM2 (2 CPU, 4 GB) | 10.17.0.156 | GitHub Actions runner `cpu`, the inference API (port 8080), later monitoring |
 
 Both run Ubuntu 24.04 with Docker, set up by `infra/setup_vm.sh`. Log in with `ssh admin@<IP>`.
 
@@ -94,7 +94,7 @@ docker run --rm --env-file .env -v "$PWD:$PWD" -w "$PWD" --user "$(id -u):$(id -
 
 The inference API ([api/README.md](../api/README.md)) runs on VM2 as the Docker container `flight-delay-api`:
 
-- Endpoint: **http://10.17.0.156:8000/classify** (interactive docs at `/docs`, status at `/health`)
+- Endpoint: **http://10.17.0.156:8080/classify** (interactive docs at `/docs`, status at `/health`)
 - Image: `ghcr.io/flight-delay-mlops/flight-delay-mlops/api:<commit SHA>`, published by CI
 - Model: `models:/flight-delay@production`, loaded from MLflow at startup
 
@@ -108,7 +108,7 @@ If the new version doesn't answer correctly, the workflow puts the previous one 
 ```bash
 docker ps --filter name=flight-delay-api      # running? "healthy"?
 docker logs --tail 100 flight-delay-api       # server log, e.g. why the model didn't load
-curl http://localhost:8000/health             # {"status":"healthy","model_loaded":true}
+curl http://localhost:8080/health             # {"status":"healthy","model_loaded":true}
 ```
 
 The container restarts by itself after a crash or a VM reboot (`--restart unless-stopped`).
