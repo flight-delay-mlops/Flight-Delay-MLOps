@@ -13,6 +13,8 @@ contactPoints:
         settings:
           # Set by docker-compose.yml from the GRAFANA_DISCORD_WEBHOOK secret
           url: ${DISCORD_WEBHOOK}
+          # Post as the webhook's own name and avatar (DriftoTron-3000, set in Discord), not "Grafana"
+          use_discord_username: true
 
   # Discord as above, plus a call to the GitHub API that starts train.yml (repository_dispatch)
   - orgId: 1
@@ -22,6 +24,7 @@ contactPoints:
         type: discord
         settings:
           url: ${DISCORD_WEBHOOK}
+          use_discord_username: true
       - uid: github-retrain
         type: webhook
         # Only when an alert starts: its "resolved" message must not retrain again
@@ -151,6 +154,31 @@ groups:
             datasourceUid: __expr__
             model: {refId: C, type: threshold, expression: B,
                     conditions: [{evaluator: {type: gt, params: [0.05]}}]}
+
+      # The leaderboard gives up on a /classify request after 30 s; warn well before that
+      - uid: api-slow
+        title: /classify slower than 10 s
+        condition: C
+        for: 10m
+        noDataState: OK
+        annotations:
+          summary: "95% of /classify requests take up to {{ $values.B }} s (the leaderboard waits 30 s)."
+        data:
+          - refId: A
+            datasourceUid: prometheus
+            relativeTimeRange: {from: 600, to: 0}
+            model:
+              refId: A
+              expr: >-
+                histogram_quantile(0.95, sum by (le)
+                (rate(http_request_duration_seconds_bucket{handler="/classify"}[5m])))
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B,
+                    conditions: [{evaluator: {type: gt, params: [10]}}]}
 
       # The leaderboard stopped reaching us: no /classify request in the last hour.
       # No data here means the API itself is down, which is just as bad
