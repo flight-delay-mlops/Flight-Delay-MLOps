@@ -1,4 +1,15 @@
 stages:
+  # The labelled live flights, from the API's live.db (src/export_live.py). live.db is outside
+  # the repository, so DVC can't see it change: the stage runs on every `dvc repro`, and the
+  # stages after it only re-run if the export came out different
+  export_live:
+    cmd: python -m src.export_live
+    deps:
+      - src/export_live.py
+    outs:
+      - data/live.parquet:
+          persist: true  # kept as pulled when there is no live.db (away from VM2)
+    always_changed: true
   prepare:
     cmd: python src/prepare.py
     deps:
@@ -14,6 +25,7 @@ stages:
       - src/features.py
       - api/features.py
       - data/raw
+      - data/live.parquet
     outs:
       - data/features
   train:
@@ -28,5 +40,6 @@ stages:
       - api/features.py
       - data/prepared
       - data/features
+      - data/live.parquet
     params:
       - train

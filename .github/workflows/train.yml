@@ -1,4 +1,5 @@
-# Continuous training: run the DVC pipeline (prepare + train) and register the new model.
+# Continuous training: run the DVC pipeline (export the live flights, prepare, features, train),
+# register the new model and, if it beats @production, promote and deploy it (promote.yml).
 name: Train
 
 on:
@@ -33,9 +34,15 @@ concurrency:
 
 jobs:
   train:
-    # Needs our own runner: the DVC remote (and later MLflow) is only reachable inside DEI
-    runs-on: [self-hosted, Linux, X64]
+    # VM2's runner: the DVC remote and MLflow are only reachable inside DEI, and the API's
+    # live.db (the flight-delay-data volume) is only on VM2
+    runs-on: [self-hosted, Linux, X64, deploy]
     timeout-minutes: 60
+    permissions:
+      contents: write  # commit dvc.lock after a retrain
+    outputs:
+      # "passed" or "failed", written by src/train.py; empty if DVC didn't need to retrain
+      quality_gate: ${{ steps.pipeline.outputs.quality_gate }}
 
     steps:
       - name: Checkout repository
@@ -90,20 +97,25 @@ jobs:
         run: docker build -t flight-delay-train .
 
       - name: Run pipeline
-        # dvc repro (prepare + train) runs inside the training image. The repo and the
-        # DVC cache are mounted at the same paths, so DVC finds its config, cache and
-        # dvc.lock as if it ran here. --user keeps the files it writes owned by the runner
+        id: pipeline
+        # dvc repro runs inside the training image. The repo and the DVC cache are mounted at
+        # the same paths, so DVC finds its config, cache and dvc.lock as if it ran here. --user
+        # keeps the files it writes owned by the runner. The API's volume is mounted read-only
+        # at /data: the export_live stage reads the labelled live flights from its live.db, so
+        # every run (an alert's too) trains on the flights that arrived since the last one.
+        # GITHUB_OUTPUT is mounted too, so train.py can tell the promote job below its result
         env:
           MLFLOW_TRACKING_URI: http://10.17.0.218:5000
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-          # An alert retrains even if nothing changed: DVC alone would skip the train stage
-          FORCE: ${{ inputs.force || github.event_name == 'repository_dispatch' }}
+          FORCE: ${{ inputs.force }}
         run: |
           if [ "$FORCE" = "true" ]; then cmd="dvc repro --force --single-item train"; else cmd="dvc repro"; fi
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER=runner \
             -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
             -v "$PWD:$PWD" -v "$HOME/.cache/dvc:$HOME/.cache/dvc" -w "$PWD" \
+            -v flight-delay-data:/data:ro \
+            -v "$GITHUB_OUTPUT:$GITHUB_OUTPUT" -e GITHUB_OUTPUT \
             flight-delay-train $cmd
 
       - name: Push outputs
@@ -129,6 +141,33 @@ jobs:
           name: dvc-lock
           path: dvc.lock
 
+      - name: Commit dvc.lock
+        # After a retrain, version the new live dataset (pushed above) with the code that used
+        # it. A push made with the run's own token doesn't start other workflows, so this
+        # doesn't train or deploy again
+        if: github.event_name == 'repository_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dvc.lock
+          if git diff --cached --quiet; then
+            echo "dvc.lock unchanged, nothing to commit"
+            exit 0
+          fi
+          git commit -m "Retrain on the live flights: update dvc.lock"
+          git push
+
       - name: Remove SSH key
         if: always()
         run: rm -f "$RUNNER_TEMP/dvc_ssh_key"
+
+  promote:
+    # The new model beat @production on the recent live flights: move @production to it and
+    # redeploy the API. A failed gate (or no retrain) leaves production as it is
+    needs: train
+    if: needs.train.outputs.quality_gate == 'passed'
+    uses: ./.github/workflows/promote.yml
+    secrets: inherit  # the MLflow login
+    permissions:
+      contents: read
+      packages: read  # deploy.yml pulls the API image

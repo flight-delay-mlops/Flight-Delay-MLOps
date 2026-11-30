@@ -42,8 +42,12 @@ only after its condition held for the time shown, so one bad scrape doesn't page
 **Retraining (continuous training).** The model alerts also call the GitHub API
 (`repository_dispatch`, event `retrain`) with a fine-grained token in the `GRAFANA_GITHUB_TOKEN`
 secret (this repository only, Contents: read and write). That starts
-[train.yml](../../.github/workflows/train.yml), which retrains even when nothing changed, and the
-quality gate decides whether the new model becomes `@staging`. At most one retrain a day: the
+[train.yml](../../.github/workflows/train.yml), which exports the labelled live flights from the
+API's `live.db`, retrains on 2022-2023 plus those flights (all but the last 7 days), pushes the new
+data and commits `dvc.lock`. The quality gate then compares the new model with `@production` on
+the live flights of the last 7 days. If the new model wins it is promoted to `@production` and
+the API is redeployed with it, all automatically; if not, production stays as it was
+([docs/infrastructure.md](../../docs/infrastructure.md#live-flights)). At most one retrain a day: the
 route repeats every 24 hours, and an alert resolving doesn't call GitHub. Infrastructure problems
 only go to Discord, since retraining can't fix them.
 

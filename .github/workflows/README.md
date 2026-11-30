@@ -8,9 +8,9 @@ on GitHub and as checks on each pull request.
 | Workflow | Runs when | What it does |
 |---|---|---|
 | [ci.yml](ci.yml) | Every PR into `dev` or `main`, every push to them | Checks the code (lint + tests), then builds and smoke-tests the API image; on `main` also publishes it to GHCR and deploys it |
-| [train.yml](train.yml) | A merge to `main` that changes the pipeline, or by hand | Runs the DVC pipeline (prepare + train) and registers the new model in MLflow |
+| [train.yml](train.yml) | A merge to `main` that changes the pipeline, a Grafana alert (`repository_dispatch`), or by hand | Exports the labelled live flights, runs the DVC pipeline and registers the new model in MLflow; after an alert also commits `dvc.lock`; if the model passed the quality gate, runs `promote.yml` |
 | [deploy.yml](deploy.yml) | Called by `ci.yml` on `main`, or by hand | Runs an API image on VM2 with the `@production` model, checks it, rolls back if it fails |
-| [promote.yml](promote.yml) | By hand | Moves `@production` to the `@staging` model (one that passed the quality gate in `train.py`), then runs `deploy.yml` |
+| [promote.yml](promote.yml) | Called by `train.yml` when the new model passed the quality gate, or by hand | Moves `@production` to the `@staging` model (one that passed the quality gate in `train.py`), then runs `deploy.yml` with the API image already running |
 
 All run on our **self-hosted runners**, not on GitHub's machines, because only
 machines inside DEI's network can reach the VMs. See
