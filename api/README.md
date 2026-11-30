@@ -162,5 +162,6 @@ Every merge into `main` is deployed to VM2 by `deploy.yml`:
 
 **http://10.17.0.217:8080/classify** (docs at `/docs`, status at `/health`)
 
-It serves `models:/flight-delay@production`. **Actions → Promote → Run workflow**
-moves that alias to the `@staging` model and restarts the API with it. How to check the container on VM2: [docs/infrastructure.md](../docs/infrastructure.md#deployment).
+It serves `models:/flight-delay@production`. A newly trained model that passes the quality gate
+is promoted and the API restarted with it automatically (`train.yml` → `promote.yml`);
+**Actions → Promote → Run workflow** does the same by hand. How to check the container on VM2: [docs/infrastructure.md](../docs/infrastructure.md#deployment).

@@ -117,10 +117,13 @@ by chance, so 2 hours. A subgroup has even fewer flights, so 6 hours.
 **Retraining (continuous training).** The three model alerts also call the GitHub API
 (`repository_dispatch`, event `retrain`) with a fine-grained token in the `GRAFANA_GITHUB_TOKEN`
 secret (this repository only, Contents: read and write). That starts
-[train.yml](../../.github/workflows/train.yml), which retrains even when nothing changed, writes
-which alert asked for it in the run's summary, and lets the quality gate decide whether the new
-model becomes `@staging`. A person then promotes it with Actions → Promote, which redeploys the
-API: a model trained in reaction to a bad day should be looked at before it serves.
+[train.yml](../../.github/workflows/train.yml), which writes which alert asked for it in the run's
+summary, exports the labelled live flights from the API's `live.db`, retrains on 2022-2023 plus
+those flights (all but the last 7 days), pushes the new data and commits `dvc.lock`. The quality
+gate then compares the new model with `@production` on the live flights of the last 7 days. If
+the new model wins it is promoted to `@production` and the API is redeployed with it, all
+automatically; if not, production stays as it was
+([docs/infrastructure.md](../../docs/infrastructure.md#live-flights)).
 
 At most one retrain a day: the route repeats every 24 hours, and an alert resolving doesn't call
 GitHub. Infrastructure problems only go to Discord, since retraining can't fix them.
@@ -129,7 +132,7 @@ GitHub. Infrastructure problems only go to Discord, since retraining can't fix t
 
 | Alert | First checks |
 |---|---|
-| **Live macro-F1 below 0.30** | Look at the Drift row: if inputs drifted, the retrain is the answer; check its run under Actions → Train and promote it if it passed the gate. If nothing drifted, the relation between features and delays changed (concept drift), which only retraining on recent labelled flights fixes |
+| **Live macro-F1 below 0.30** | Look at the Drift row: if inputs drifted, the retrain is the answer; check its run under Actions → Train: if the new model passed the gate it is already in production, if not the old one still serves. If nothing drifted, the relation between features and delays changed (concept drift), which only retraining on recent labelled flights fixes |
 | **Airline or airport below overall** | The alert names the group. Check whether it is new or rare in training (its share in the `ORIGIN`/`OP_UNIQUE_CARRIER` drift bins) and whether the retrain improved it |
 | **Drift** | The alert names the column. `label` alone (delays became more common) is expected in bad weather and often passes; `ORIGIN` or `OP_UNIQUE_CARRIER` means flights the model barely saw |
 | **API error rate** | `docker logs --tail 100 flight-delay-api` on VM2. Usually a model that didn't load (`/health` shows `model_loaded: false`) or input the schema rejects |

@@ -1,7 +1,13 @@
 import pandas as pd
 import pytest
 
-from src.train import choose_flights, evaluate, split_for_tuning
+from src.train import (
+    choose_flights,
+    evaluate,
+    report_to_github,
+    split_for_tuning,
+    split_recent,
+)
 
 
 def test_evaluate_perfect_predictions():
@@ -52,3 +58,24 @@ def test_only_decision_weights_keep_flights_for_tuning(imbalance, model, has_tun
     assert (tune is not None) == has_tune
     # Without tuning, the last months also train the model
     assert (fit.FL_DATE.max() >= pd.Timestamp("2023-04-01")) != has_tune
+
+
+def test_the_last_days_of_live_flights_are_kept_for_the_quality_gate():
+    flights = pd.DataFrame({"FL_DATE": pd.date_range("2024-02-01", "2024-02-20")})
+
+    older, recent = split_recent(flights, days=7)
+
+    assert recent.FL_DATE.dt.strftime("%m-%d").tolist() == [f"02-{day}" for day in range(14, 21)]
+    assert older.FL_DATE.max() == pd.Timestamp("2024-02-13")
+
+
+def test_the_gate_result_reaches_the_workflow_only_in_github_actions(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    report_to_github("quality_gate", "passed")  # locally: nothing to write to, no error
+
+    outputs = tmp_path / "github_output"
+    outputs.write_text("earlier=1\n")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    report_to_github("quality_gate", "passed")
+
+    assert outputs.read_text() == "earlier=1\nquality_gate=passed\n"
