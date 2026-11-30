@@ -11,6 +11,7 @@ Performance data from 2022–2023. The assignment is in
 - Branches, commits and pull requests: [CONTRIBUTING.md](CONTRIBUTING.md)
 - CI/CD workflows: [.github/workflows/README.md](.github/workflows/README.md)
 - Inference API (endpoints, running it, its Docker image): [api/README.md](api/README.md)
+- Monitoring, drift detection, alerts and retraining: [infra/monitoring/README.md](infra/monitoring/README.md)
 
 ## Repository structure
 
@@ -21,9 +22,11 @@ data/               Managed by DVC, never committed to Git directly
   raw.dvc           Pointer to the raw BTS files (data/raw/)
   prepared/         Output of the prepare stage (train/val Parquet)
 docs/               Project documentation, the assignment and the report
-infra/              Everything deployed by hand on the VMs
+infra/              The services on the VMs besides the API (MLflow, monitoring)
   setup_vm.sh       One-time VM setup (Docker, disk)
   mlflow/           Docker setup of the MLflow server on VM1
+  monitoring/       Prometheus, Grafana and their config on VM2 (deployed by CI)
+monitor/            Live performance and drift metrics for Prometheus, read from the API's live.db
 src/                Data and training pipeline code (run by DVC stages)
 tests/              Automated tests (pytest), run by CI
 Dockerfile          Training image: the pipeline workflow runs `dvc repro` in it
@@ -41,8 +44,9 @@ Why it is split this way:
   lives in `src/` and `api/` imports it, so serving applies exactly the same
   transformations as training (no training/serving skew).
 - **`infra/` apart from the ML code**: it describes the machines and the
-  services they host, not the model. It changes rarely, is deployed by hand on
-  the VMs, and should not trigger training when edited.
+  services they host, not the model. It changes rarely, has its own deployment
+  (by hand for MLflow, `monitoring.yml` for monitoring), and should not trigger
+  training when edited.
 - **`data/` handled by DVC**: Git only stores small `.dvc` pointers and
   `dvc.lock`; the files themselves are in the DVC remote. Checking out any commit
   and running `dvc pull` gives the exact data that commit used.

@@ -55,6 +55,8 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       DISCORD_WEBHOOK: ${GRAFANA_DISCORD_WEBHOOK}
       GITHUB_TOKEN: ${GRAFANA_GITHUB_TOKEN}
+      # Grafana's own address, used in the links of its Discord messages (default: localhost)
+      GF_SERVER_ROOT_URL: http://10.17.0.217:3000
       # Anyone on the DEI network can look at the dashboard without logging in, but not edit it
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer

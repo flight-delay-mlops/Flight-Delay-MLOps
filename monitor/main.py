@@ -7,6 +7,7 @@ requests of the last WINDOW_HOURS (read-only) and reports:
     per airline and origin airport
   - the drift (PSI) of the inputs, the predictions and the true labels, against the reference
     saved with the @production model (monitor/drift.py)
+  - the version of that @production model
 Sandbox requests are left out: they are January test flights, not our real traffic.
 """
 import io
@@ -72,16 +73,20 @@ def load_reference(run_id):
     return mlflow.artifacts.load_dict(f"runs:/{run_id}/{drift.REFERENCE}")
 
 
-def production_reference():
-    """The drift reference of the @production model, or None if it can't be had."""
+def production_model():
+    """The @production version and its drift reference (None for what can't be had)."""
     try:
         version = MlflowClient().get_model_version_by_alias(MODEL_NAME, "production")
-        return load_reference(version.run_id)
     except Exception:
-        # MLflow down, or a model trained before train.py saved references: no drift this time,
-        # but the performance metrics still go out
-        logger.warning("No drift reference for the @production model", exc_info=True)
-        return None
+        # MLflow down: no version or drift this time, but the performance metrics still go out
+        logger.warning("Can't reach the @production model in MLflow", exc_info=True)
+        return None, None
+    try:
+        return int(version.version), load_reference(version.run_id)
+    except Exception:
+        # A model trained before train.py saved references has none
+        logger.warning("No drift reference for @production (v%s)", version.version)
+        return int(version.version), None
 
 
 def gauge(name, description, value):
@@ -106,6 +111,11 @@ class LiveMetrics:
     """Computes every metric from live.db each time Prometheus asks for them."""
 
     def collect(self):
+        version, reference = production_model()
+        if version is not None:
+            # On the dashboard, a change of model explains a jump in the other metrics
+            yield gauge("flight_production_version", "Version of the @production model", version)
+
         flights = load_window()
         yield gauge("flight_live_flights", "Live flights received in the window", len(flights))
         if flights.empty:
@@ -122,7 +132,6 @@ class LiveMetrics:
             yield by_group(labelled, "ORIGIN", "origin",
                            labelled.ORIGIN.value_counts().index[:TOP_ORIGINS])
 
-        reference = production_reference()
         if reference is None:
             return
         psi = GaugeMetricFamily("flight_drift_psi", "PSI of live flights against the model's "

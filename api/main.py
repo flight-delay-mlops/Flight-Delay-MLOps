@@ -52,9 +52,16 @@ app.add_exception_handler(InputRejectedError, handle_input_rejected)
 app.add_exception_handler(ModelNotLoadedError, handle_model_not_loaded)
 app.add_exception_handler(Exception, handle_unexpected_error)
 app.state.model = None
+# Importing Feast switches prometheus_client to its multiprocess mode (meant for Gunicorn), and
+# /metrics then reads an empty folder instead of our counters. The API is a single process
+os.environ.pop("PROMETHEUS_MULTIPROC_DIR", None)
 # GET /metrics: request counts, latencies and status codes, read by Prometheus
-# (infra/monitoring). Live performance and drift come from the monitor, not from here
-Instrumentator().instrument(app).expose(app, include_in_schema=False)
+# (infra/monitoring). Live performance and drift come from the monitor, not from here.
+# The default latency buckets stop at 1 s; a /classify of 1000 flights can take longer and the
+# leaderboard waits up to 30 s, so the buckets go up to that
+LATENCY_BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30)
+Instrumentator().instrument(app, latency_lowr_buckets=LATENCY_BUCKETS).expose(
+    app, include_in_schema=False)
 
 
 # HEAD too: some uptime checkers only ask for the headers

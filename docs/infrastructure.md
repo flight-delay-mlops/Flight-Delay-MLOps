@@ -5,7 +5,7 @@ Everything runs on two DEI VMs, reachable only through the DEI VPN.
 | VM                | IP          | Runs                                                        |
 | ----------------- | ----------- | ----------------------------------------------------------- |
 | VM1 (4 CPU, 8 GB) | 10.17.0.218 | MLflow server, DVC store                                    |
-| VM2 (2 CPU, 4 GB) | 10.17.0.217 | GitHub Actions runner `cpu`, the inference API (port 8080), later monitoring |
+| VM2 (2 CPU, 4 GB) | 10.17.0.217 | GitHub Actions runner `cpu`, the inference API (port 8080), monitoring (Prometheus :9090, Grafana :3000) |
 
 Both run Ubuntu 24.04 with Docker, set up by `infra/setup_vm.sh`. Log in with `ssh admin@<IP>`.
 
@@ -137,6 +137,13 @@ curl http://localhost:8080/health             # {"status":"healthy","model_loade
 ```
 
 The container restarts by itself after a crash or a VM reboot (`--restart unless-stopped`).
+
+## Monitoring
+
+Prometheus, Grafana and the monitor run on VM2 next to the API: dashboard at
+**http://10.17.0.217:3000** (open to anyone on the DEI network), alerts in the team's Discord.
+Everything about it, including what to do when an alert fires, is in
+[infra/monitoring/README.md](../infra/monitoring/README.md).
 
 ## Runners
 
