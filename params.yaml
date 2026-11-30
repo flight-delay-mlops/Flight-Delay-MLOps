@@ -8,3 +8,4 @@ train:
   tune_rows: 200000        # decision_weights: flights sampled at random to tune them
   sample_rows: 1000000     # training flights sampled at random (all 9.8M don't fit in the runner's memory)
   seed: 42                 # makes the sample and the random baseline reproducible
+  recent_days: 7           # the last 7 days of live flights stay out of training: the quality gate compares models on them

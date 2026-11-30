@@ -2,7 +2,8 @@ import pandas as pd
 import pytest
 
 from api import features
-from src.features import add_offline_features, base_counts
+from src.features import BASE_PATH, add_offline_features, base_counts
+from src.features import main as build_feature_tables
 
 
 def test_offline_rates_only_use_days_before_the_flight(tmp_path, monkeypatch):
@@ -104,3 +105,23 @@ def test_base_counts_are_the_last_30_days():
 
     assert base[["key", "value", "flights", "delay", "delayed"]].values.tolist() == [
         ["ORIGIN", "JFK", 5, 5.0, 2]]
+
+
+def test_live_flights_get_rates_but_the_base_rates_stay_bts(tmp_path, monkeypatch):
+    # One BTS day in December 2023, then two days of labelled live flights in 2024
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data" / "raw").mkdir(parents=True)
+    route = {"OP_UNIQUE_CARRIER": "AA", "ORIGIN": "JFK", "DEST": "LAX"}
+    pd.DataFrame({"FL_DATE": ["2023-12-31"], **route, "ARR_DELAY": [10.0],
+                  "CANCELLED": [0.0], "DIVERTED": [0.0]}
+                 ).to_csv("data/raw/2023_12.csv.gz", index=False)
+    pd.DataFrame({"FL_DATE": pd.to_datetime(["2024-01-10", "2024-01-11", "2024-01-11"]),
+                  **route, "ARR_DELAY": [50.0, 90.0, None]}).to_parquet("data/live.parquet")
+
+    build_feature_tables()
+
+    origin = pd.read_parquet("data/features/ORIGIN.parquet").set_index("FL_DATE")
+    # Jan 11 sees the Dec 31 and Jan 10 flights; the live flight with no delay isn't counted
+    assert origin.ORIGIN_avg_delay[pd.Timestamp("2024-01-11")] == 30.0
+    base = pd.read_parquet(BASE_PATH)
+    assert base[base.key == "ORIGIN"].flights.tolist() == [1]

@@ -1,6 +1,7 @@
-# Trains the model chosen in params.yaml on the prepared data and logs everything to MLflow.
-# The models themselves are in src/models.py.
+# Trains the model chosen in params.yaml on the prepared data plus the labelled live flights,
+# and logs everything to MLflow. The models themselves are in src/models.py.
 import json
+import os
 
 import mlflow
 import numpy as np
@@ -12,6 +13,7 @@ from mlflow.exceptions import MlflowException
 from sklearn.metrics import accuracy_score, f1_score
 
 from monitor import drift
+from src.export_live import OUT_PATH as LIVE_PATH
 from src.features import BASE_PATH, add_offline_features
 from src.models import BASELINES, CATEGORIES, COLUMNS, WeightedDecision, build_model
 from src.prepare import LABELS
@@ -70,19 +72,36 @@ def choose_flights(flights, params):
     return flights.sample(n=params["sample_rows"], random_state=params["seed"]), None
 
 
+def split_recent(flights, days):
+    # The live flights of the last `days` days are kept out of training: the quality gate
+    # compares the new model and @production on them
+    is_recent = flights.FL_DATE > flights.FL_DATE.max() - pd.Timedelta(days=days)
+    return flights[~is_recent], flights[is_recent]
+
+
 def predict_proba(model, X):
     # In chunks of 500k flights, which keeps memory low
     return np.concatenate([model.predict_proba(X[start:start + 500_000])
                            for start in range(0, len(X), 500_000)])
 
 
-def production_macro_f1(client):
-    # Macro-F1 of the model the API serves now, or None before anything was promoted
+def production_macro_f1(X, y):
+    # Macro-F1 of the model the API serves now on these flights, or None before anything was
+    # promoted. Loaded like the API loads it, so it picks the columns it was trained on
     try:
-        version = client.get_model_version_by_alias(MODEL_NAME, "production")
+        production = mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@production")
     except MlflowException:
         return None
-    return client.get_run(version.run_id).data.metrics["macro_f1"]
+    return evaluate(y, production.predict(X))["macro_f1"]
+
+
+def report_to_github(name, value):
+    # A step output for the workflow (train.yml promotes the model when the gate passed).
+    # GITHUB_OUTPUT only exists in GitHub Actions, so locally this does nothing
+    path = os.getenv("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a") as f:
+            f.write(f"{name}={value}\n")
 
 
 def main():
@@ -95,8 +114,12 @@ def main():
     # the offline feature store, as they were before its date
     if params["imbalance"] not in IMBALANCE:
         raise ValueError(f"unknown imbalance {params['imbalance']!r} in params.yaml")
+    live = pd.read_parquet(LIVE_PATH, dtype_backend="pyarrow")
+    live, recent = split_recent(live, params["recent_days"])
     train, tune = choose_flights(load_flights("train"), params)
-    train = add_offline_features(train)
+    # All the older live flights are added to the sample: they are the closest to what the API
+    # is asked about now
+    train = add_offline_features(pd.concat([train, live[train.columns]], ignore_index=True))
     train_rows = len(train)
     power = params["class_weight_power"] if params["imbalance"] == "gradient_weights" else 0.0
     model = build_model(params["model"], params["seed"], power)
@@ -106,6 +129,12 @@ def main():
         tune = add_offline_features(tune)
         model = WeightedDecision(model).fit(tune[COLUMNS], tune.label)
     del tune
+
+    # The new model and @production on the recent live flights, for the quality gate below.
+    # Neither was trained on them: @production was trained before these days came
+    recent = add_offline_features(recent)
+    recent_f1 = evaluate(recent.label, model.predict(recent[COLUMNS]))["macro_f1"]
+    best = production_macro_f1(recent.drop(columns=["label", "ARR_DELAY"]), recent.label)
 
     val = add_offline_features(load_flights("val"))
     X_val, y_val = val[COLUMNS], val.label
@@ -119,11 +148,15 @@ def main():
         metrics = {**evaluate(y_val, y_pred), "macro_f1_untuned": untuned}
         for label, weight in zip(model.classes_, model.weights_):
             metrics[f"decision_weight_{label}"] = weight
+    metrics["recent_macro_f1"] = recent_f1
+    if best is not None:
+        metrics["production_recent_macro_f1"] = best
     print(json.dumps(metrics, indent=2))
 
     mlflow.set_experiment(MODEL_NAME)
     with mlflow.start_run(run_name=params["model"]):
-        mlflow.log_params({**params, "train_rows": train_rows, "val_rows": len(y_val)})
+        mlflow.log_params({**params, "train_rows": train_rows, "live_train_rows": len(live),
+                           "recent_rows": len(recent), "val_rows": len(y_val)})
         mlflow.set_tag("data_md5", data_md5())
         mlflow.log_metrics(metrics)
         confusion = pd.crosstab(y_val, y_pred, rownames=["true"], colnames=["predicted"])
@@ -142,20 +175,21 @@ def main():
                                         code_paths=["src"])
 
     # Quality gate: the new model only becomes the candidate (@staging) if it beats the model
-    # in production on the validation set. Every version stays in the registry, tagged with
-    # whether it passed. Promoting @staging to @production is a separate step (promote.py)
+    # in production on the recent live flights: the traffic we are scored on, not 2023. Every
+    # version stays in the registry, tagged with whether it passed. Promoting @staging to
+    # @production is a separate step (promote.py), which train.yml runs when this one passed
     client = MlflowClient()
     version = info.registered_model_version
-    best = production_macro_f1(client)
-    passed = best is None or metrics["macro_f1"] > best
-    client.set_model_version_tag(MODEL_NAME, version, "quality_gate",
-                                 "passed" if passed else "failed")
+    passed = best is None or metrics["recent_macro_f1"] > best
+    result = "passed" if passed else "failed"
+    client.set_model_version_tag(MODEL_NAME, version, "quality_gate", result)
+    report_to_github("quality_gate", result)
     if passed:
         client.set_registered_model_alias(MODEL_NAME, "staging", version)
         print(f"Version {version} passed the quality gate and is now @staging")
     else:
-        print(f"Version {version} (macro-F1 {metrics['macro_f1']:.3f}) doesn't beat "
-              f"@production ({best:.3f}), so @staging stays where it was")
+        print(f"Version {version} (recent macro-F1 {metrics['recent_macro_f1']:.3f}) doesn't "
+              f"beat @production ({best:.3f}), so @staging stays where it was")
 
 
 if __name__ == "__main__":

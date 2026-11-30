@@ -120,7 +120,7 @@ Example, with the weights of the run below (on time 1, moderate 3.47, severe 5.5
 ```
 2022-01 ────────── 2023-03 │ 2023-04 ── 2023-06 │ 2023-07 ── 2023-12
    fit the model           │ tune the weights   │ validation
-   (train.sample_rows)     │ (train.tune_rows)  │ (quality gate)
+   (train.sample_rows)     │ (train.tune_rows)  │ (reported)
 ```
 
 1. Fit the model on a random sample of the flights before `train.tune_start`.
@@ -131,7 +131,7 @@ Example, with the weights of the run below (on time 1, moderate 3.47, severe 5.5
 5. Evaluate once on the validation set, which had no part in choosing them.
 
 Tuning on later flights imitates production, where the model is always used on the future. Using
-the validation set instead would make its score, and so the quality gate, too optimistic. The
+the validation set instead would make its score too optimistic. The
 price is that the model isn't fitted on the last three months of the training data.
 
 The weights are found in `WeightedDecision` ([models.py](models.py)), which wraps the fitted

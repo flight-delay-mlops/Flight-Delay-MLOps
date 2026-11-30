@@ -29,8 +29,8 @@ MLFLOW_TRACKING_PASSWORD=...
 
 `src/train.py` reads them from `.env` (copy `.env.template`, it's git-ignored), so `dvc repro` logs to MLflow with your login. Each training run is logged to the `flight-delay` experiment and registered as a new version of the `flight-delay` model. Aliases point at versions:
 
-- `@staging`: the candidate. `train.py` only moves it to a new version that passes the **quality gate**: a higher macro-F1 on the validation set than the `@production` model. Every version is tagged `quality_gate: passed` or `failed`
-- `@production`: the model the API serves. To promote the candidate, run **Actions → Promote → Run workflow** on `main`: it moves `@production` to the `@staging` version and redeploys the API, which only loads the model at startup (see [Deployment](#deployment))
+- `@staging`: the candidate. `train.py` only moves it to a new version that passes the **quality gate**: a higher macro-F1 than the `@production` model on the **live flights of the last 7 days** (`train.recent_days`), which neither model was trained on (see [Live flights](#live-flights)). Every version is tagged `quality_gate: passed` or `failed`. Each run logs both scores (`recent_macro_f1`, `production_recent_macro_f1`) next to the usual `macro_f1` on the 2023 validation set
+- `@production`: the model the API serves. **A model that passes the quality gate is promoted automatically**: `train.yml` then runs `promote.yml`, which moves `@production` to the `@staging` version and redeploys the API (the image already running, since only the model changed), which only loads the model at startup (see [Deployment](#deployment)). A failed gate leaves production alone. To promote by hand, run **Actions → Promote → Run workflow**. To roll back, move `@production` to an older version in MLflow and run **Actions → Deploy**
 
 Load a model in Python with `mlflow.pyfunc.load_model("models:/flight-delay@production")`.
 
@@ -79,6 +79,25 @@ dvc exp show                                         # table of every run's para
 
 `dvc exp run` leaves `params.yaml` with the value you set, so set it back (or commit it) afterwards. Every run is also in MLflow.
 
+### Live flights
+
+The first stage, `export_live` ([src/export_live.py](../src/export_live.py)), copies the leaderboard's live flights whose true labels already arrived out of the API's `live.db` (table `requests`, `mode = 'live'`, labels not null; sandbox requests are left out) into `data/live.parquet`, with their label and arrival delay. It is a normal DVC output, so each export is versioned in `dvc.lock` and pushed to the remote.
+
+- `live.db` is outside the repository, so the stage runs on **every** `dvc repro` (`always_changed`). The stages after it only re-run if the export came out different.
+- It reads `$DATA_DIR/live.db` (default `/data/live.db`). On VM2 that is the `flight-delay-data` Docker volume, which `train.yml` mounts read-only at `/data`.
+- Away from VM2 (your laptop) there is no `live.db`: the stage keeps the `data/live.parquet` that `dvc pull` brought, so `dvc repro` works as before. To export by hand, copy `live.db` from VM2 and run `DATA_DIR=<its folder> dvc repro`.
+
+How the rest of the pipeline uses it:
+
+```
+2022-01 ──── 2023-06 │ 2023-07 ── 2023-12 │ live ────────────────── │ last 7 days of live
+ BTS train (sampled) │ BTS validation     │ older live flights (all) │ held out: quality gate
+ └─ trains the model │ (reported only)    │ └─ trains the model      │
+```
+
+- `features`: the live arrival delays are added to the daily counts, so the live flights have delay rates as of their own date, like the 2022-2023 ones. The API's base rates still come only from 2022-2023 (the API adds the live outcomes itself).
+- `train`: the live flights older than the last `train.recent_days` days are added to the training sample; the recent ones only feed the quality gate.
+
 The repo forces LF line endings (`.gitattributes`): DVC hashes files byte by byte, so Windows CRLF endings would make it re-run stages that didn't change.
 
 ## Training
@@ -86,7 +105,9 @@ The repo forces LF line endings (`.gitattributes`): DVC hashes files byte by byt
 Training is the `train` stage in `dvc.yaml` (`src/train.py`, the models in `src/models.py`, settings under `train:` in `params.yaml`). It logs each run to MLflow and registers the model, as `@staging` if it passes the quality gate (see [MLflow](#mlflow)).
 
 - **Locally:** `dvc repro` with your `.env` filled in and the VPN on.
-- **Automatically:** a merge to `main` that changes the pipeline runs `train.yml` on the runner. It pulls the data, runs `dvc repro` inside the training image (root `Dockerfile`: Python + `requirements.txt`) and pushes the outputs.
+- **Automatically:** a merge to `main` that changes the pipeline runs `train.yml` on VM2's runner. It pulls the data, runs `dvc repro` inside the training image (root `Dockerfile`: Python + `requirements.txt`) with the API's volume mounted, so it exports the latest live flights first, and pushes the outputs.
+- **On a monitoring alert:** Grafana starts `train.yml` (`repository_dispatch`, see [infra/monitoring/README.md](../infra/monitoring/README.md)). Same steps: export the live flights, `dvc repro` (which retrains because the export changed), `dvc push`, then it commits the new `dvc.lock` to the branch it ran on, so the dataset the model was trained on stays versioned.
+- **After any of these**, if the new model passed the quality gate, `train.yml` calls `promote.yml`: the model goes to `@production` and the API is redeployed with it, with no one clicking anything. `train.py` tells the workflow the result through a step output (`quality_gate=passed|failed`).
 - **By hand:** Actions → Train → Run workflow, with **Retrain even if nothing changed** ticked to train even when DVC sees no changes.
 
 To run the same container yourself:

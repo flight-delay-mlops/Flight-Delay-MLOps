@@ -1,7 +1,9 @@
 # Offline side of the feature store (the features themselves are defined in api/features.py).
 # DVC stage: for every airport, airline and route, and every day they had flights, the delay
 # rates of the 30 days *before* that day. Training looks each flight up in Feast, so a
-# flight's features never include its own delay or anything after it.
+# flight's features never include its own delay or anything after it. The days come from the
+# 2022-2023 data and from the labelled live flights (src/export_live.py), so the live flights
+# that training learns from have rates too.
 import glob
 import os
 from datetime import timedelta
@@ -21,17 +23,29 @@ from api.features import (
     feature_names,
     rates,
 )
+from src.export_live import OUT_PATH as LIVE_PATH
 from src.prepare import filter_flights
 
 OUT_DIR = "data/features"
+COUNT_COLUMNS = ["FL_DATE", "OP_UNIQUE_CARRIER", "ORIGIN", "DEST", "ARR_DELAY"]
 BASE_PATH = f"{OUT_DIR}/{BASE_RATES}"
 
 
-def daily_counts(path):
+def read_raw_flights(path):
+    # A monthly BTS file, only the flights that arrived
+    flights = pd.read_csv(path, engine="pyarrow",
+                          usecols=COUNT_COLUMNS + ["CANCELLED", "DIVERTED"])
+    return filter_flights(flights)
+
+
+def read_live_flights():
+    # Live flights whose outcome came without an arrival delay can't be counted
+    return pd.read_parquet(LIVE_PATH, columns=COUNT_COLUMNS).dropna(subset=["ARR_DELAY"])
+
+
+def daily_counts(flights):
     # Per key and day: number of flights, total arrival delay and how many were 15+ min late
-    flights = pd.read_csv(path, engine="pyarrow", usecols=[
-        "FL_DATE", "OP_UNIQUE_CARRIER", "ORIGIN", "DEST", "ARR_DELAY", "CANCELLED", "DIVERTED"])
-    flights = add_route(filter_flights(flights))
+    flights = add_route(flights)
     flights["FL_DATE"] = pd.to_datetime(flights.FL_DATE)
     flights["delayed"] = flights.ARR_DELAY >= 15
     return {key: flights.groupby([key, "FL_DATE"]).agg(
@@ -96,12 +110,19 @@ def base_counts(counts, key):
 
 def main():
     # One monthly file at a time: memory stays low on the 4 GB runner
-    parts = [daily_counts(path) for path in sorted(glob.glob("data/raw/*.csv.gz"))]
+    parts = [daily_counts(read_raw_flights(path))
+             for path in sorted(glob.glob("data/raw/*.csv.gz"))]
+    live = daily_counts(read_live_flights())
     os.makedirs(OUT_DIR, exist_ok=True)
     base = []
     for key in KEYS:
-        counts = pd.concat(part[key] for part in parts).reset_index().sort_values("FL_DATE")
+        counts = pd.concat(part[key] for part in parts).reset_index()
+        # The base rates stay those of the 2022-2023 data: the API adds the live outcomes to
+        # them itself (api/features.py), so counting them here too would count them twice
         base.append(base_counts(counts, key))
+        # A day in both (should the leaderboard send 2023 flights) is added up into one row
+        counts = (pd.concat([counts, live[key].reset_index()])
+                  .groupby([key, "FL_DATE"], as_index=False).sum().sort_values("FL_DATE"))
         # closed="left": the window ends just before the day, leaving the day itself out
         window = (counts.set_index("FL_DATE").groupby(key)[["flights", "delay", "delayed"]]
                   .rolling(f"{WINDOW_DAYS}D", closed="left").sum())

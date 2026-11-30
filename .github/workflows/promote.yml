@@ -1,9 +1,11 @@
 # Promotion: moves @production to the model in @staging (one that passed the quality gate in
 # src/train.py), then redeploys the API, which only loads the model at startup.
-# By hand only: putting a model in production is a human decision.
+# Runs by itself after a training run whose model passed the gate (train.yml), or by hand.
 name: Promote
 
 on:
+  # Called by train.yml when the new model beat @production on the recent live flights
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -11,8 +13,11 @@ permissions:
 
 jobs:
   promote:
-    runs-on: [self-hosted, Linux, X64]
+    # VM2's runner, to see which API version is running there
+    runs-on: [self-hosted, Linux, X64, deploy]
     timeout-minutes: 10
+    outputs:
+      image_tag: ${{ steps.running.outputs.tag }}
 
     steps:
       - name: Checkout repository
@@ -28,6 +33,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Find the API version running now
+        # Promoting changes the model, not the code, so the same API image is redeployed. (After
+        # a retrain the newest commit only updates dvc.lock, and CI builds no image for it)
+        id: running
+        run: |
+          image=$(docker inspect -f '{{.Config.Image}}' flight-delay-api 2>/dev/null || true)
+          echo "tag=${image##*:}" >> "$GITHUB_OUTPUT"
+          echo "Running now: ${image:-nothing}"
+
       - name: Move @production to the @staging model
         env:
           MLFLOW_TRACKING_URI: http://10.17.0.218:5000
@@ -36,11 +50,11 @@ jobs:
         run: python -m src.promote
 
   deploy:
-    # Same API image (this branch's latest commit), now serving the promoted model
+    # The API image that is running now (or this commit's, if none is), serving the new model
     needs: promote
     uses: ./.github/workflows/deploy.yml
     with:
-      image_tag: ${{ github.sha }}
+      image_tag: ${{ needs.promote.outputs.image_tag || github.sha }}
     secrets: inherit  # deploy.yml needs the MLflow login
     permissions:
       contents: read
