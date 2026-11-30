@@ -108,7 +108,9 @@ groups:
             model: {refId: C, type: threshold, expression: B,
                     conditions: [{evaluator: {type: gt, params: [0.10]}}]}
 
-      # Drift of any watched column (inputs, predictions or true labels)
+      # Drift of any watched column (inputs, predictions or true labels), except the time of day:
+      # the leaderboard sends flights in time order, so 24 hours of requests cover only part of
+      # a day's departures and DEP_TIME_BLK always looks drifted. It stays on the dashboard
       - uid: drift
         labels: {retrain: "true"}
         title: Drift (PSI above 0.25)
@@ -121,7 +123,7 @@ groups:
           - refId: A
             datasourceUid: prometheus
             relativeTimeRange: {from: 600, to: 0}
-            model: {refId: A, expr: flight_drift_psi}
+            model: {refId: A, expr: 'flight_drift_psi{column!="DEP_TIME_BLK"}'}
           - refId: B
             datasourceUid: __expr__
             model: {refId: B, type: reduce, expression: A, reducer: last}
