@@ -87,6 +87,12 @@ The watched columns cover each kind of change:
 | `prediction` | The model answers differently, often the first sign of data drift that matters |
 | `label` | **Label shift**: the share of delays changed (e.g. a stormy month) |
 
+`DEP_TIME_BLK` is shown but doesn't raise the drift alert. The leaderboard sends flights in time
+order, about 1,000 per request, so the requests of the last 24 hours cover only part of a day's
+departures (say, the late evening and early morning) and their time of day always differs from
+the whole days the model was validated on. On 30 Nov its PSI was 2.6 while every other column
+was below 0.04.
+
 **Concept drift** (the same kind of flight is now delayed more or less) has no input signature.
 It shows up only as lower macro-F1 on labelled flights, which is why performance has its own
 alerts.
@@ -102,7 +108,7 @@ anyone, and repeats every 12 hours while it lasts. All rules are in
 |---|---|---|---|
 | Live macro-F1 below 0.30 | `flight_macro_f1` < 0.30 (validation is about 0.37) | 2 h | yes |
 | Airline or airport well below overall | a group's macro-F1 is 0.10 below the overall one | 6 h | yes |
-| Drift | any `flight_drift_psi` > 0.25 | 1 h | yes |
+| Drift | any `flight_drift_psi` > 0.25, except `DEP_TIME_BLK` (see below) | 1 h | yes |
 | API error rate | more than 5% of answers are 5xx | 10 min | |
 | /classify slower than 10 s | 95th-percentile latency of `/classify` (the leaderboard gives up at 30 s) | 10 min | |
 | No traffic | no `/classify` request in the last hour (or the API is down) | 1 h | |

@@ -11,7 +11,9 @@ Both run Ubuntu 24.04 with Docker, set up by `infra/setup_vm.sh`. Log in with `s
 
 The IPs come from DEI's DHCP and can change when a VM is halted and started again (on 29 Nov
 they moved from .167/.156 to .218/.217). The new IP shows in Xen Orchestra (VM → Network). Then
-replace the old one everywhere: `grep -rn "10.17.0.<old>" --exclude-dir=data .`
+replace the old one everywhere: `grep -rn "10.17.0.<old>" --exclude-dir=data .` and redeploy what runs on the VMs with
+it: MLflow (`infra/mlflow/`, its `--cors-allowed-origins` must match or the UI fails with
+"Request error"), then the API and monitoring by merging into `main`.
 
 ## MLflow
 
