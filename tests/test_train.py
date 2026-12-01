@@ -10,6 +10,7 @@ from src.train import (
     production_macro_f1,
     report_to_github,
     split_for_tuning,
+    split_live_tuning,
     split_recent,
 )
 
@@ -62,6 +63,57 @@ def test_only_decision_weights_keep_flights_for_tuning(imbalance, model, has_tun
     assert (tune is not None) == has_tune
     # Without tuning, the last months also train the model
     assert (fit.FL_DATE.max() >= pd.Timestamp("2023-04-01")) != has_tune
+
+
+LIVE_PARAMS = {"imbalance": "decision_weights", "model": "decision_forest", "tune_days": 30,
+               "tune_min_rows": 20, "tune_start": "2023-04-01", "sample_rows": 80,
+               "tune_rows": 10, "seed": 42}
+
+
+def test_the_live_flights_before_the_gate_days_tune_the_decision_weights():
+    # Two flights a day from January 1 to February 29: February 23-29 are the quality gate's,
+    # the 30 days before them tune the weights, and the rest join the training flights
+    live = pd.DataFrame({"FL_DATE": pd.date_range("2024-01-01", "2024-02-29").repeat(2)})
+    live, recent = split_recent(live, days=7)
+
+    older, tune = split_live_tuning(live, LIVE_PARAMS)
+
+    assert tune.FL_DATE.min() == pd.Timestamp("2024-01-24")
+    assert tune.FL_DATE.max() == pd.Timestamp("2024-02-22") < recent.FL_DATE.min()
+    assert older.FL_DATE.max() == pd.Timestamp("2024-01-23")
+    assert len(older) + len(tune) == len(live)
+
+
+def test_with_live_tuning_flights_the_model_learns_from_every_training_month():
+    flights = pd.DataFrame({"FL_DATE": pd.date_range("2023-01-01", "2023-06-30")})
+    live_tune = pd.DataFrame({"FL_DATE": pd.date_range("2024-01-01", "2024-01-30")})
+
+    fit, tune = choose_flights(flights, LIVE_PARAMS, live_tune)
+
+    assert len(fit) == 80
+    assert fit.FL_DATE.max() >= pd.Timestamp("2023-04-01")
+    assert tune is live_tune
+
+
+def test_too_few_live_flights_leave_the_tuning_to_the_2023_months():
+    live = pd.DataFrame({"FL_DATE": pd.date_range("2024-01-01", "2024-01-10")})
+
+    older, tune = split_live_tuning(live, LIVE_PARAMS)  # 10 flights, 20 needed
+
+    assert tune is None and len(older) == 10
+    fit, tune = choose_flights(pd.DataFrame({"FL_DATE": pd.date_range("2023-01-01", "2023-06-30")}),
+                               LIVE_PARAMS, None)
+    assert fit.FL_DATE.max() < pd.Timestamp("2023-04-01") <= tune.FL_DATE.min()
+
+
+@pytest.mark.parametrize("imbalance, model", [("gradient_weights", "decision_forest"),
+                                              ("decision_weights", "most_frequent")])
+def test_without_decision_weights_every_live_flight_trains_the_model(imbalance, model):
+    live = pd.DataFrame({"FL_DATE": pd.date_range("2024-01-01", "2024-02-29")})
+
+    older, tune = split_live_tuning(live, {**LIVE_PARAMS, "imbalance": imbalance, "model": model})
+
+    assert tune is None and len(older) == len(live)
 
 
 def test_the_last_days_of_live_flights_are_kept_for_the_quality_gate():

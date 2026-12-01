@@ -1,7 +1,7 @@
 # The model
 
 How the flight delay model works, and the two ways it can deal with the rare delay classes:
-**weighted gradients** (the default) and **decision weights**.
+**weighted gradients** and **decision weights** (the default).
 
 | File | What it holds |
 |---|---|
@@ -117,22 +117,40 @@ Example, with the weights of the run below (on time 1, moderate 3.47, severe 5.5
 
 ### How they are tuned
 
+The weights fit the mix of delays of the flights they are tuned on, and that mix changes with
+the season. So they are tuned on the newest flights whose labels we have: the labelled live
+flights of the `train.tune_days` (30) days just before the quality gate's `train.recent_days`
+(7).
+
+```
+2022-01 ── 2023-06 │ 2023-07 ── 2023-12 │ live ──────── │ 30 days before gate │ last 7 days
+fit the model      │ validation         │ fit the model │ tune the weights    │ quality gate
+(sample_rows)      │ (reported)         │               │ (tune_days)         │ (recent_days)
+```
+
+Those 30 days stay out of training, and the model learns from every training month. While
+they hold fewer than `train.tune_min_rows` (10,000) flights, too few to tune on (e.g. right after
+the live traffic starts), the last months of the training data tune them instead:
+
 ```
 2022-01 ────────── 2023-03 │ 2023-04 ── 2023-06 │ 2023-07 ── 2023-12
    fit the model           │ tune the weights   │ validation
    (train.sample_rows)     │ (train.tune_rows)  │ (reported)
 ```
 
-1. Fit the model on a random sample of the flights before `train.tune_start`.
-2. Predict the probabilities of flights **after** them, which the model has never seen.
+Either way:
+
+1. Fit the model on flights **before** the tuning ones.
+2. Predict the probabilities of the tuning flights, which the model has never seen.
 3. Fix on_time's weight at 1 (only the ratios matter) and try 41 values between 0.5 and 20 for
    each of the other two: 1681 combinations.
 4. Keep the one with the best macro-F1, unless plain probabilities do better.
 5. Evaluate once on the validation set, which had no part in choosing them.
 
 Tuning on later flights imitates production, where the model is always used on the future. Using
-the validation set instead would make its score too optimistic. The
-price is that the model isn't fitted on the last three months of the training data.
+the validation set instead would make its score too optimistic, and using the quality gate's days
+would let the new model grade its own tuning. MLflow logs which flights tuned the weights
+(`tuned_on`: `live`, `2023` or `none`) and how many (`tune_flights`).
 
 The weights are found in `WeightedDecision` ([models.py](models.py)), which wraps the fitted
 model. They are saved with it in MLflow, so the API needs no change. With this option every
@@ -145,10 +163,10 @@ probabilities.
 
 `decision_forest`, 1,000,000 training flights, seed 42, on the 3,463,444 validation flights:
 
-| | Full balancing (first version) | Decision weights | **Gradients, 0.6 (default)** | Gradients, 0.7 |
+| | Full balancing (first version) | **Decision weights (default)** | Gradients, 0.6 | Gradients, 0.7 |
 |---|---|---|---|---|
 | Accuracy | 0.540 | 0.726 | **0.762** | 0.728 |
-| Macro-F1 | 0.377 | 0.424 | **0.416** | 0.424 |
+| Macro-F1 | 0.377 | **0.424** | 0.416 | 0.424 |
 | F1 on_time | 0.700 | 0.848 | 0.871 | 0.850 |
 | F1 moderate_delay | 0.235 | 0.219 | 0.172 | 0.203 |
 | F1 severe_delay | 0.195 | 0.206 | 0.206 | 0.219 |
@@ -157,10 +175,31 @@ The first version also had leaf scores that weren't probabilities. The decision 
 tuned for macro-F1 alone. The gradients models were fitted on three more months. The power was
 chosen on April to June, not on validation.
 
+### Why decision weights are the default
+
+Both fitted on the same 1,000,000 flights before April 2023 (decision weights tuned on April to
+June), on the 3,463,444 validation flights: 81.0% on time, 12.7% moderately and 6.3% severely
+late. "Found" is the share of each class the model labels right (recall):
+
+| | Gradients, 0.6 | **Decision weights** |
+|---|---|---|
+| Macro-F1 | 0.412 | **0.4225** |
+| Accuracy | **0.765** | 0.725 |
+| Moderate delays found | 13.9% | **19.3%** |
+| Severe delays found | 16.7% | **24.9%** |
+| On-time flights found | **91.0%** | 84.6% |
+
+Macro-F1 counts the delays as much as the on-time flights, and the rare classes are where the
+model was weakest. Decision weights find about 24,000 more moderate and 18,000 more severe
+delays, for 178,000 more on-time flights called late: 0.04 less accuracy. Still, most delays
+look on time to the model: it only sees the schedule, not the weather or the aircraft's earlier
+flights.
+
 ## Limits
 
-- The decision weights fit the mix of delays in the tuning months, and the class weights that of
-  the training flights. If it changes (e.g. a bad winter), they go out of date: train again.
+- The decision weights fit the mix of delays of the 30 live days they were tuned on, and the class
+  weights that of the training flights. If it changes (e.g. a bad winter), they go out of date:
+  train again. Without enough live flights they come from April to June 2023.
 - The API's feature store starts from the December 2023 rates and follows the live labels. Until
   those arrive the rates are old, so it can do worse than in validation.
 - One run with one seed: small differences between models may be noise.
@@ -173,4 +212,5 @@ dvc repro              # every stage whose inputs changed, and updates dvc.lock
 ```
 
 MLflow logs, for each run, the metrics above, and with decision weights also
-`macro_f1_untuned` (without them) and `decision_weight_<class>`.
+`macro_f1_untuned` (without them), `decision_weight_<class>`, and the `tuned_on` and
+`tune_flights` parameters.
