@@ -64,12 +64,31 @@ def split_for_tuning(flights, params):
             tune.sample(n=params["tune_rows"], random_state=params["seed"]))
 
 
-def choose_flights(flights, params):
+def uses_decision_weights(params):
+    # The baselines have nothing to tune
+    return params["imbalance"] == "decision_weights" and params["model"] not in BASELINES
+
+
+def split_live_tuning(live, params):
+    # The weights fit the mix of delays they are tuned on, so the newest labelled live flights
+    # tune them: those of the tune_days before the quality gate's days (already split off), which
+    # then stay out of training. Returns the live flights left for training and the tuning ones,
+    # or None when there are too few of them to tune on
+    if not uses_decision_weights(params):
+        return live, None
+    older, newest = split_recent(live, params["tune_days"])
+    if len(newest) < params["tune_min_rows"]:
+        return live, None
+    return older, newest
+
+
+def choose_flights(flights, params, live_tune=None):
     # Flights to fit the model on, and to tune the decision weights on (None if not used).
-    # Weighted gradients need no tuning flights, so the model can learn from all the months
-    if params["imbalance"] == "decision_weights" and params["model"] not in BASELINES:
+    # Weighted gradients, or weights tuned on live flights, need none of the training flights,
+    # so the model can learn from all the months
+    if uses_decision_weights(params) and live_tune is None:
         return split_for_tuning(flights, params)
-    return flights.sample(n=params["sample_rows"], random_state=params["seed"]), None
+    return flights.sample(n=params["sample_rows"], random_state=params["seed"]), live_tune
 
 
 def split_recent(flights, days):
@@ -116,7 +135,11 @@ def main():
         raise ValueError(f"unknown imbalance {params['imbalance']!r} in params.yaml")
     live = pd.read_parquet(LIVE_PATH, dtype_backend="pyarrow")
     live, recent = split_recent(live, params["recent_days"])
-    train, tune = choose_flights(load_flights("train"), params)
+    live, live_tune = split_live_tuning(live, params)
+    train, tune = choose_flights(load_flights("train"), params, live_tune)
+    # For MLflow: which flights chose the decision weights (live ones, the 2023 months or none)
+    tuned_on = "none" if tune is None else "live" if live_tune is not None else "2023"
+    tune_rows = 0 if tune is None else len(tune)
     # All the older live flights are added to the sample: they are the closest to what the API
     # is asked about now
     train = add_offline_features(pd.concat([train, live[train.columns]], ignore_index=True))
@@ -156,7 +179,8 @@ def main():
     mlflow.set_experiment(MODEL_NAME)
     with mlflow.start_run(run_name=params["model"]):
         mlflow.log_params({**params, "train_rows": train_rows, "live_train_rows": len(live),
-                           "recent_rows": len(recent), "val_rows": len(y_val)})
+                           "recent_rows": len(recent), "val_rows": len(y_val),
+                           "tune_flights": tune_rows, "tuned_on": tuned_on})
         mlflow.set_tag("data_md5", data_md5())
         mlflow.log_metrics(metrics)
         confusion = pd.crosstab(y_val, y_pred, rownames=["true"], colnames=["predicted"])
