@@ -1,9 +1,13 @@
+import mlflow
 import pandas as pd
 import pytest
+from sklearn.dummy import DummyClassifier
 
 from src.train import (
+    MODEL_NAME,
     choose_flights,
     evaluate,
+    production_macro_f1,
     report_to_github,
     split_for_tuning,
     split_recent,
@@ -79,3 +83,22 @@ def test_the_gate_result_reaches_the_workflow_only_in_github_actions(tmp_path, m
     report_to_github("quality_gate", "passed")
 
     assert outputs.read_text() == "earlier=1\nquality_gate=passed\n"
+
+
+def test_the_gate_scores_production_on_live_flights_with_integer_distances(tmp_path, monkeypatch):
+    # @production was saved with float distances; live flights arrive with integer ones
+    # (as read from data/live.parquet), which MLflow refused before the gate cast them
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mlflow.db")
+    monkeypatch.chdir(tmp_path)  # artifacts go to ./mlruns
+    X = pd.DataFrame({"DISTANCE": [100.0, 2000.0]})
+    model = DummyClassifier(strategy="constant", constant="on_time").fit(X, ["on_time"] * 2)
+    with mlflow.start_run():
+        mlflow.sklearn.log_model(model, name="model", registered_model_name=MODEL_NAME,
+                                 input_example=X)
+    mlflow.MlflowClient().set_registered_model_alias(MODEL_NAME, "production", 1)
+
+    live = pd.DataFrame({"DISTANCE": [300, 900]}).convert_dtypes(dtype_backend="pyarrow")
+    y = pd.Series(["on_time"] * 2)
+
+    # Every flight right, so the same score as perfect predictions
+    assert production_macro_f1(live, y) == evaluate(y, y)["macro_f1"]
