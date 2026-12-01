@@ -4,6 +4,8 @@
 from itertools import product
 
 import numpy as np
+import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
 from scipy.sparse import issparse
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.compose import ColumnTransformer
@@ -11,7 +13,7 @@ from sklearn.dummy import DummyClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 from api.features import FEATURES
 
@@ -19,7 +21,40 @@ from api.features import FEATURES
 # of the flight's airport, airline and route from the feature store (api/features.py)
 CATEGORIES = ["OP_UNIQUE_CARRIER", "ORIGIN", "DEST", "DEP_TIME_BLK"]
 NUMBERS = ["DISTANCE"] + FEATURES
-COLUMNS = CATEGORIES + NUMBERS
+COLUMNS = CATEGORIES + NUMBERS + ["FL_DATE"]
+
+# US federal holidays (Thanksgiving, Christmas, July 4th...): travel peaks around them
+HOLIDAYS = USFederalHolidayCalendar().holidays("2020-01-01", "2030-12-31")
+
+
+def calendar(flights):
+    # What the date of each flight says: day of the week, month, and how many days away the
+    # nearest holiday is (at most 14). A missing date gives missing values
+    day = pd.to_datetime(flights["FL_DATE"]).astype("datetime64[ns]")
+    known = day.fillna(HOLIDAYS[1]).to_numpy()
+    after = HOLIDAYS.searchsorted(known).clip(1, len(HOLIDAYS) - 1)
+    gap = np.minimum(abs(known - HOLIDAYS.values[after - 1]), abs(HOLIDAYS.values[after] - known))
+    days_to_holiday = pd.Series(gap / np.timedelta64(1, "D"), index=day.index).clip(upper=14)
+    return pd.DataFrame({"day_of_week": day.dt.dayofweek, "month": day.dt.month,
+                         "days_to_holiday": days_to_holiday.where(day.notna())})
+
+
+def preprocessing():
+    # The preprocessing is part of the model, so the API sends raw flights:
+    # - each category becomes 0/1 columns; one never seen in training (a new airport) is all zeros
+    # - a missing number (distance, or the rates of a key the feature store doesn't know)
+    #   becomes the average one, then numbers are scaled
+    # - the date becomes its calendar features: day of the week and month as categories, the
+    #   days to the nearest holiday as a number. Without a date they are all zeros / the average
+    dates = ColumnTransformer([
+        ("days", OneHotEncoder(handle_unknown="ignore"), ["day_of_week", "month"]),
+        ("holidays", make_pipeline(SimpleImputer(), StandardScaler()), ["days_to_holiday"]),
+    ])
+    return ColumnTransformer([
+        ("categories", OneHotEncoder(handle_unknown="ignore"), CATEGORIES),
+        ("numbers", make_pipeline(SimpleImputer(), StandardScaler()), NUMBERS),
+        ("calendar", make_pipeline(FunctionTransformer(calendar), dates), ["FL_DATE"]),
+    ])
 
 
 # Reference models with no tuning at all
@@ -35,27 +70,17 @@ def build_model(name, seed, class_weight_power=0.0):
     if name == "stratified":
         return DummyClassifier(strategy="stratified", random_state=seed)
 
-    # Logistic regression. The preprocessing is part of the model, so the API sends raw flights:
-    # - each category becomes 0/1 columns; one never seen in training (a new airport) is all zeros
-    # - a missing number (distance, or the rates of a key the feature store doesn't know)
-    #   becomes the average one, then numbers are scaled
+    # Logistic regression, on the columns preprocessing() makes
     if name == "logreg":
-        columns = ColumnTransformer([
-            ("categories", OneHotEncoder(handle_unknown="ignore"), CATEGORIES),
-            ("numbers", make_pipeline(SimpleImputer(), StandardScaler()), NUMBERS),
-        ])
         # balanced: the rare delay classes count as much as on_time, which is what macro-F1 rewards
-        return make_pipeline(columns, LogisticRegression(class_weight="balanced", max_iter=1000))
+        return make_pipeline(preprocessing(),
+                             LogisticRegression(class_weight="balanced", max_iter=1000))
 
     # TensorFlow decision tree (src/fdt.py) and forest of 5 shallower trees (src/forest.py).
     # Same preprocessing as logreg: the splits are linear in the inputs, so distance is scaled
     if name in ("decision_tree", "decision_forest"):
-        columns = ColumnTransformer([
-            ("categories", OneHotEncoder(handle_unknown="ignore"), CATEGORIES),
-            ("numbers", make_pipeline(SimpleImputer(), StandardScaler()), NUMBERS),
-        ])
         trees, depth = (1, 6) if name == "decision_tree" else (5, 5)
-        return make_pipeline(columns, TensorFlowTrees(trees=trees, depth=depth, seed=seed,
+        return make_pipeline(preprocessing(), TensorFlowTrees(trees=trees, depth=depth, seed=seed,
                                                       class_weight_power=class_weight_power))
 
     raise ValueError(f"unknown model {name!r} in params.yaml")
