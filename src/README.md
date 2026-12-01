@@ -20,6 +20,9 @@ All known before departure:
 - **Numbers**, with missing ones replaced by the average, then scaled: distance, and six delay
   rates (average delay and share of flights 15+ minutes late, over the 30 days before the
   flight's date, for its airport, airline and route).
+- **Calendar**, from the flight's date: day of the week and month (one-hot), and days to the
+  nearest US federal holiday (at most 14, scaled). In the 2022–2023 training flights, 24% of
+  Friday flights were late against 18% on Tuesdays, and 27% in December against 16% in October.
 
 The encoding is part of the saved model, so the API applies exactly the same one.
 

@@ -24,9 +24,10 @@ MODEL_NAME = "flight-delay"
 IMBALANCE = ("gradient_weights", "decision_weights")
 
 # MLflow saves the model with skops, which only loads types it was told are safe: the numpy
-# dtype that the one-hot encoder stores, the TensorFlow trees and the decision weights
+# dtype that the one-hot encoder stores, the TensorFlow trees, the decision weights and the
+# function that turns dates into calendar features
 SKOPS_TRUSTED_TYPES = ["numpy.dtype", "src.models.TensorFlowTrees",
-                       "src.models.WeightedDecision"]
+                       "src.models.WeightedDecision", "src.models.calendar"]
 
 
 def evaluate(y_true, y_pred):

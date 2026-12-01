@@ -1,3 +1,5 @@
+from datetime import date
+
 import mlflow
 import numpy as np
 import pandas as pd
@@ -6,10 +8,11 @@ from scipy.sparse import csr_matrix
 from sklearn.metrics import f1_score
 
 from api.features import FEATURES
-from src.models import TensorFlowTrees, WeightedDecision, _macro_f1, build_model
+from src.models import TensorFlowTrees, WeightedDecision, _macro_f1, build_model, calendar
 from src.train import SKOPS_TRUSTED_TYPES
 
 FLIGHTS = pd.DataFrame({
+    "FL_DATE": pd.to_datetime(["2023-07-02", "2023-11-23", "2023-12-24", "2023-03-10"]),
     "OP_UNIQUE_CARRIER": ["AA", "DL", "AA", "UA"],
     "ORIGIN": ["JFK", "ATL", "JFK", "ORD"],
     "DEST": ["LAX", "JFK", "ORD", "ATL"],
@@ -26,12 +29,26 @@ def test_models_handle_new_airports_and_missing_distance(name):
     model.fit(FLIGHTS, LABELS)
 
     # The evaluation data can have airlines and airports that were never in training
-    # and the feature store has no rates for them
-    new = pd.DataFrame([{"OP_UNIQUE_CARRIER": "ZZ", "ORIGIN": "XXX", "DEST": "YYY",
+    # and the feature store has no rates for them, and a flight may come without a date
+    new = pd.DataFrame([{"FL_DATE": None, "OP_UNIQUE_CARRIER": "ZZ", "ORIGIN": "XXX", "DEST": "YYY",
                          "DEP_TIME_BLK": "0600-0659", "DISTANCE": None,
                          **{name: None for name in FEATURES}}])
 
     assert model.predict(new)[0] in LABELS
+
+
+def test_calendar_reads_dates_as_training_and_the_api_send_them():
+    # Training has datetimes, the API Python dates (or nothing)
+    dates = pd.DataFrame({"FL_DATE": [date(2023, 11, 23), date(2023, 7, 2), None]})
+
+    features = calendar(dates)
+
+    # Thanksgiving is a Thursday; 2 July is a Sunday two days before Independence Day
+    assert features.day_of_week.tolist()[:2] == [3, 6]
+    assert features.month.tolist()[:2] == [11, 7]
+    assert features.days_to_holiday.tolist()[:2] == [0, 2]
+    assert features.iloc[2].isna().all()
+    assert calendar(dates.astype({"FL_DATE": "datetime64[ns]"})).equals(features)
 
 
 @pytest.mark.parametrize("name", ["decision_tree", "decision_forest"])
