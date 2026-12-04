@@ -168,7 +168,8 @@ def production_macro_f1(X, y):
         production = mlflow.pyfunc.load_model(f"models:/{MODEL_NAME}@production")
     except MlflowException:
         return None
-    return evaluate(y, production.predict(X))["macro_f1"]
+    # Live flights have integer distances, and the model's schema only accepts floats there
+    return evaluate(y, production.predict(X.astype({"DISTANCE": float})))["macro_f1"]
 
 
 def production_trained_on_holdout():
