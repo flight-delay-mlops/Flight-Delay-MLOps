@@ -29,7 +29,7 @@ MLFLOW_TRACKING_PASSWORD=...
 
 `src/train.py` reads them from `.env` (copy `.env.template`, it's git-ignored), so `dvc repro` logs to MLflow with your login. Each training run is logged to the `flight-delay` experiment and registered as a new version of the `flight-delay` model. Aliases point at versions:
 
-- `@staging`: the candidate. `train.py` only moves it to a new version that passes the **quality gate**: a higher macro-F1 than the `@production` model on the **live flights of the last 7 days** (`train.recent_days`), which neither model was trained on (see [Live flights](#live-flights)). Every version is tagged `quality_gate: passed` or `failed`. Each run logs both scores (`recent_macro_f1`, `production_recent_macro_f1`) next to the usual `macro_f1` on the 2023 validation set
+- `@staging`: the candidate. `train.py` only moves it to a new version that passes the **quality gate**: a macro-F1 at least `train.gate_margin` (0.005) higher than the `@production` model's on the **newest live flights**: at least 20,000 of them over at least 7 days (`train.gate_min_rows`, `train.gate_min_days`), which neither model was trained on (see [Live flights](#live-flights)). Until there are that many it compares on the 2023 holdout (July to December). Every version is tagged `quality_gate: passed` or `failed`. Each run logs both scores (`recent_macro_f1`, `production_recent_macro_f1`) and what they were measured on (`gate_on`, `gate_rows`). Besides retrains, `retune.yml` registers a version every day whose decision weights were re-tuned (`src/retune.py`), through the same gate
 - `@production`: the model the API serves. **A model that passes the quality gate is promoted automatically**: `train.yml` then runs `promote.yml`, which moves `@production` to the `@staging` version and redeploys the API (the image already running, since only the model changed), which only loads the model at startup (see [Deployment](#deployment)). A failed gate leaves production alone. To promote by hand, run **Actions → Promote → Run workflow**. To roll back, move `@production` to an older version in MLflow and run **Actions → Deploy**
 
 Load a model in Python with `mlflow.pyfunc.load_model("models:/flight-delay@production")`.
@@ -90,13 +90,13 @@ The first stage, `export_live` ([src/export_live.py](../src/export_live.py)), co
 How the rest of the pipeline uses it:
 
 ```
-2022-01 ──── 2023-06 │ 2023-07 ── 2023-12 │ live ────────────────── │ last 7 days of live
- BTS train (sampled) │ BTS validation     │ older live flights (all) │ held out: quality gate
- └─ trains the model │ (reported only)    │ └─ trains the model      │
+2022-01 ──────────── 2023-12 │ live ──────────────────── │ ≥ 20k live flights │ ≥ 20k live flights, ≥ 7 days
+BTS train + holdout (sampled)│ older live flights (all)  │ tune the weights   │ held out: quality gate
+└─ trains the model          │ └─ trains the model       │                    │
 ```
 
 - `features`: the live arrival delays are added to the daily counts, so the live flights have delay rates as of their own date, like the 2022-2023 ones. The API's base rates still come only from 2022-2023 (the API adds the live outcomes itself).
-- `train`: the live flights older than the last `train.recent_days` days are added to the training sample; the recent ones only feed the quality gate.
+- `train`: the live flights are split newest first by count: the gate's, then the ones that tune the decision weights, and the rest are added to the training sample. With too few live flights the historical ones tune the weights and the 2023 holdout is the gate instead (details in [src/README.md](../src/README.md#how-they-are-tuned)).
 
 The repo forces LF line endings (`.gitattributes`): DVC hashes files byte by byte, so Windows CRLF endings would make it re-run stages that didn't change.
 

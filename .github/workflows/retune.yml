@@ -1,0 +1,98 @@
+# Daily re-tune of the decision weights (src/retune.py): @production's trees stay, and only the
+# weights that turn their probabilities into a label are chosen again on the newest labelled
+# live flights. If the re-tuned model beats @production on the quality gate's flights, it is
+# promoted and deployed (promote.yml). Full retrains stay in train.yml (alerts, pushes, by hand).
+name: Retune
+
+on:
+  schedule:
+    - cron: "30 4 * * *"  # every day at 04:30 UTC
+  workflow_dispatch:
+
+# Shares train.yml's group: a re-tune and a retrain never run at the same time
+concurrency:
+  group: train
+  cancel-in-progress: false
+
+jobs:
+  retune:
+    # VM2's runner: MLflow and the DVC remote are only reachable inside DEI, and the API's
+    # live.db (the flight-delay-data volume) is only on VM2
+    runs-on: [self-hosted, Linux, X64, deploy]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      # "passed", "failed" or "skipped", written by src/retune.py
+      quality_gate: ${{ steps.retune.outputs.quality_gate }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure DVC
+        env:
+          DVC_SSH_KEY: ${{ secrets.DVC_SSH_KEY }}
+        run: |
+          # Same as train.yml: the key to VM1's DVC remote, only on disk during this job
+          if [ -z "$DVC_SSH_KEY" ]; then
+            echo "::error::Secret DVC_SSH_KEY is empty or missing (it must be a repository secret)"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/dvc_ssh_key"
+          printf '%s\n' "$DVC_SSH_KEY" | tr -d '\r' > "$key"
+          chmod 600 "$key"
+          if ! ssh-keygen -y -P "" -f "$key" > /dev/null; then
+            echo "::error::DVC_SSH_KEY is not a valid private key without a passphrase"
+            exit 1
+          fi
+          dvc remote modify --local vm1 keyfile "$key"
+          dvc cache dir --local "$HOME/.cache/dvc/${{ github.event.repository.name }}"
+
+      - name: Pull data
+        run: dvc pull --allow-missing
+
+      - name: Build training image
+        run: docker build -t flight-delay-train .
+
+      - name: Re-tune the decision weights
+        id: retune
+        # Inside the training image, like train.yml. `dvc repro features` exports today's
+        # labelled live flights and, if they changed, rebuilds the delay rates, so the newest
+        # flights have features. Nothing is pushed or committed: the next retrain versions the
+        # data. Only the re-tuned model goes to MLflow
+        env:
+          MLFLOW_TRACKING_URI: http://10.17.0.218:5000
+          MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER=runner \
+            -e MLFLOW_TRACKING_URI -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
+            -v "$PWD:$PWD" -v "$HOME/.cache/dvc:$HOME/.cache/dvc" -w "$PWD" \
+            -v flight-delay-data:/data:ro \
+            -v "$GITHUB_OUTPUT:$GITHUB_OUTPUT" -e GITHUB_OUTPUT \
+            flight-delay-train sh -c "dvc repro features && python -m src.retune"
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dvc_ssh_key"
+
+  promote:
+    # The re-tuned model beat @production on the gate: move @production to it and redeploy
+    needs: retune
+    if: needs.retune.outputs.quality_gate == 'passed'
+    uses: ./.github/workflows/promote.yml
+    secrets: inherit  # the MLflow login
+    permissions:
+      contents: read
+      packages: read  # deploy.yml pulls the API image

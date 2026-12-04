@@ -9,8 +9,9 @@ on GitHub and as checks on each pull request.
 |---|---|---|
 | [ci.yml](ci.yml) | Every PR into `dev` or `main`, every push to them | Checks the code (lint + tests), then builds and smoke-tests the API image; on `main` also publishes it to GHCR and deploys it |
 | [train.yml](train.yml) | A merge to `main` that changes the pipeline, a Grafana alert (`repository_dispatch`), or by hand | Exports the labelled live flights, runs the DVC pipeline and registers the new model in MLflow; after an alert also commits `dvc.lock`; if the model passed the quality gate, runs `promote.yml` |
+| [retune.yml](retune.yml) | Every day at 04:30 UTC, or by hand | Re-tunes the `@production` model's decision weights on the newest labelled live flights (`src/retune.py`); registers and promotes it (`promote.yml`, which redeploys the API) only if it beats production in 95% of bootstrap resamples of the gate's flights. Never runs at the same time as `train.yml` |
 | [deploy.yml](deploy.yml) | Called by `ci.yml` on `main`, or by hand | Runs an API image on VM2 with the `@production` model, checks it, rolls back if it fails |
-| [promote.yml](promote.yml) | Called by `train.yml` when the new model passed the quality gate, or by hand | Moves `@production` to the `@staging` model (one that passed the quality gate in `train.py`), then runs `deploy.yml` with the API image already running |
+| [promote.yml](promote.yml) | Called by `train.yml` or `retune.yml` when the new model passed the quality gate, or by hand | Moves `@production` to the `@staging` model (one that passed the quality gate in `train.py`), then runs `deploy.yml` with the API image already running |
 
 All run on our **self-hosted runners**, not on GitHub's machines, because only
 machines inside DEI's network can reach the VMs. See
@@ -24,6 +25,7 @@ Each file is named after what it does, the usual convention (lowercase, one word
 |---|---|---|
 | `ci.yml` | **Continuous Integration**: is this change OK to merge? | Tested code and an image that builds and starts |
 | `train.yml` | **Continuous Training**: rebuild the data and the model | A new model version in MLflow (`@staging` if it beats production) |
+| `retune.yml` | **Continuous Training**, light: re-tune the decision weights only | Same, with `@production`'s trees and new weights |
 | `ci.yml` (on `main`) | **Continuous Delivery**: is a version *ready* to deploy? | An image in GHCR tagged with its commit SHA |
 | `deploy.yml` | **Continuous Deployment**: is the new version *running*? | The API live on VM2 |
 

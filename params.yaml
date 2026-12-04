@@ -4,10 +4,15 @@ train:
   model: decision_forest            # a model from src/models.py: logreg, decision_tree, decision_forest, most_frequent or stratified
   imbalance: decision_weights  # what corrects for the rare classes: gradient_weights or decision_weights (src/README.md)
   class_weight_power: 0.6  # gradient_weights: 0 = no weights, 1 = the three classes count the same
-  tune_days: 30            # decision_weights: the live flights of the 30 days before the quality gate's 7 tune them
-  tune_min_rows: 10000     # decision_weights: with fewer live flights than this in those days, the 2023 flights below tune them
-  tune_start: '2023-04-01' # decision_weights, too few live flights: training flights from this date on only tune them
-  tune_rows: 200000        # decision_weights, too few live flights: flights sampled at random to tune them
-  sample_rows: 1000000     # training flights sampled at random (all 9.8M don't fit in the runner's memory)
+  sample_rows: 1000000     # historical flights sampled at random (all of them don't fit in the runner's memory)
   seed: 42                 # makes the sample and the random baseline reproducible
-  recent_days: 7           # the last 7 days of live flights stay out of training: the quality gate compares models on them
+  # Live flights, newest first (src/README.md): the quality gate's, then the tuning ones, then the rest train
+  gate_min_rows: 20000     # the quality gate compares models on the newest live flights: at least this many...
+  gate_min_days: 7         # ...and at least this many days. Fewer live flights: it compares on the 2023 holdout
+  gate_margin: 0.005       # a new model must beat @production's macro-F1 by this much (about the noise on 20,000 flights)
+  retune_confidence: 0.95  # daily re-tune (src/retune.py): must beat @production in this share of bootstrap resamples of the gate
+  tune_min_rows: 20000     # decision_weights: the live flights just before the gate's tune them, at least this many...
+  tune_max_days: 60        # ...within this many days. Fewer: the last historical days below tune them
+  tune_fallback_days: 91   # decision_weights, too few live flights: the last 91 days of the historical flights tune them
+  tune_rows: 200000        # decision_weights, too few live flights: flights sampled at random from those days
+  fit_on_holdout: true     # with a live gate, the 2023 holdout (Jul-Dec) trains the model too; false keeps it out to compare on
