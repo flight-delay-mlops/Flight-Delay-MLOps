@@ -733,7 +733,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Error rate (5xx)",
+      "title": "/classify failures (4xx and 5xx)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -747,8 +747,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(http_requests_total{status=\"5xx\"}[5m])) / sum(rate(http_requests_total[5m]))",
-          "legendFormat": "5xx share",
+          "expr": "sum(rate(http_requests_total{handler=\"/classify\",status=~\"4xx|5xx\"}[5m])) / sum(rate(http_requests_total{handler=\"/classify\"}[5m]))",
+          "legendFormat": "failed share",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

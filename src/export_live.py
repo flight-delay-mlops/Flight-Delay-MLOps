@@ -41,6 +41,10 @@ def to_flights(rows):
     flights = flights.reindex(columns=FEATURES + ["label", "ARR_DELAY"])
     flights["FL_DATE"] = pd.to_datetime(flights.FL_DATE).dt.normalize()
     flights["ARR_DELAY"] = flights.ARR_DELAY.astype(float)
+    # read_json turns whole-number distances (2475.0) into integers, but training, the API and
+    # every saved model's schema have them as floats: a model saved with integer distances
+    # rejects every request the API sends it
+    flights["DISTANCE"] = flights.DISTANCE.astype(float)
     # Without a date a flight can't be placed in time (features, recent days); the leaderboard
     # may also resend a flight in another request
     flights = flights[flights.FL_DATE.notna() & flights.label.isin(LABELS)]

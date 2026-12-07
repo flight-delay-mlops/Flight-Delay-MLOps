@@ -26,6 +26,8 @@ def test_exports_only_labelled_live_flights():
     assert exported.label.tolist() == ["on_time", "severe_delay"]
     assert exported.ARR_DELAY.tolist() == [-3.0, 95.0]
     assert exported.FL_DATE.tolist() == [pd.Timestamp("2024-02-01"), pd.Timestamp("2024-02-02")]
+    # Floats like in training and the API, though the leaderboard sends 2475.0 as JSON
+    assert exported.DISTANCE.dtype == float
 
 
 def test_a_flight_sent_twice_is_exported_once_and_labels_without_outcomes_are_kept():
