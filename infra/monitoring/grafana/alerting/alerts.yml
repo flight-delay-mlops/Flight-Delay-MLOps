@@ -132,14 +132,16 @@ groups:
             model: {refId: C, type: threshold, expression: B,
                     conditions: [{evaluator: {type: gt, params: [0.25]}}]}
 
-      # The API answers with server errors
+      # /classify fails: server errors, and also 4xx, because the API answers 422 when the model
+      # rejects its input (e.g. a model saved with another schema), and every failed answer is a
+      # batch the leaderboard scores as missing
       - uid: api-errors
-        title: API error rate above 5%
+        title: /classify failing for over 5% of requests
         condition: C
         for: 10m
         noDataState: OK
         annotations:
-          summary: "{{ $values.B }} of the API's answers are server errors."
+          summary: "{{ $values.B }} of the /classify requests failed (4xx or 5xx)."
         data:
           - refId: A
             datasourceUid: prometheus
@@ -147,8 +149,8 @@ groups:
             model:
               refId: A
               expr: >-
-                sum(rate(http_requests_total{status="5xx"}[5m]))
-                / sum(rate(http_requests_total[5m]))
+                sum(rate(http_requests_total{handler="/classify",status=~"4xx|5xx"}[5m]))
+                / sum(rate(http_requests_total{handler="/classify"}[5m]))
           - refId: B
             datasourceUid: __expr__
             model: {refId: B, type: reduce, expression: A, reducer: last}

@@ -49,7 +49,7 @@ flights in the window: macro-F1 on a few dozen flights, with a rare severe class
 | **Performance** | Macro-F1, accuracy and severe-delay recall over time; flights received and labelled |
 | **Subgroups** | Macro-F1 per airline and per origin airport, with the overall one as a reference |
 | **Drift** | PSI of every watched column |
-| **API** | Requests per minute, 95th-percentile latency, share of 5xx errors |
+| **API** | Requests per minute, 95th-percentile latency, share of failed `/classify` requests |
 | **VM2** | CPU, memory and disk |
 
 A red line on a time series marks the threshold of its alert.
@@ -109,7 +109,7 @@ anyone, and repeats every 12 hours while it lasts. All rules are in
 | Live macro-F1 below 0.30 | `flight_macro_f1` < 0.30 (validation is about 0.37) | 2 h | yes |
 | Airline or airport well below overall | a group's macro-F1 is 0.10 below the overall one | 6 h | yes |
 | Drift | any `flight_drift_psi` > 0.25, except `DEP_TIME_BLK` (see below) | 1 h | yes |
-| API error rate | more than 5% of answers are 5xx | 10 min | |
+| /classify failing | more than 5% of `/classify` requests answered 4xx or 5xx (a 422 is a batch the leaderboard can't score) | 10 min | |
 | /classify slower than 10 s | 95th-percentile latency of `/classify` (the leaderboard gives up at 30 s) | 10 min | |
 | No traffic | no `/classify` request in the last hour (or the API is down) | 1 h | |
 | Service down | Prometheus can't scrape the API, the monitor or node-exporter | 5 min | |
@@ -141,7 +141,7 @@ GitHub. Infrastructure problems only go to Discord, since retraining can't fix t
 | **Live macro-F1 below 0.30** | Look at the Drift row: if inputs drifted, the retrain is the answer; check its run under Actions → Train: if the new model passed the gate it is already in production, if not the old one still serves. If nothing drifted, the relation between features and delays changed (concept drift), which only retraining on recent labelled flights fixes |
 | **Airline or airport below overall** | The alert names the group. Check whether it is new or rare in training (its share in the `ORIGIN`/`OP_UNIQUE_CARRIER` drift bins) and whether the retrain improved it |
 | **Drift** | The alert names the column. `label` alone (delays became more common) is expected in bad weather and often passes; `ORIGIN` or `OP_UNIQUE_CARRIER` means flights the model barely saw |
-| **API error rate** | `docker logs --tail 100 flight-delay-api` on VM2. Usually a model that didn't load (`/health` shows `model_loaded: false`) or input the schema rejects |
+| **/classify failing** | `docker logs --tail 100 flight-delay-api` on VM2. Usually a model that didn't load (`/health` shows `model_loaded: false`) or a model whose saved schema rejects the input (422, "Incompatible input types"): point `@production` back to the previous version and restart the API |
 | **/classify slower than 10 s** | VM2's CPU and memory panels: training on the same VM's runner competes with the API. Wait for the run to end or move training to VM1 |
 | **No traffic** | `curl http://10.17.0.217:8080/health` from the VPN. If it answers, check our registration on the leaderboard page |
 | **Service down** | The alert names the job. `docker ps -a` on VM2; `api` → see [Deployment](../../docs/infrastructure.md#deployment), `monitor`/`node` → `docker compose -p monitoring logs <service>` |
