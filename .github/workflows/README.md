@@ -8,7 +8,7 @@ on GitHub and as checks on each pull request.
 | Workflow | Runs when | What it does |
 |---|---|---|
 | [ci.yml](ci.yml) | Every PR into `dev` or `main`, every push to them | Checks the code (lint + tests), then builds and smoke-tests the API image; on `main` also publishes it to GHCR and deploys it |
-| [train.yml](train.yml) | A merge to `main` that changes the pipeline, a Grafana alert (`repository_dispatch`), or by hand | Exports the labelled live flights, runs the DVC pipeline and registers the new model in MLflow; after an alert also commits `dvc.lock`; if the model passed the quality gate, runs `promote.yml` |
+| [train.yml](train.yml) | A merge to `main` that changes the pipeline, a Grafana alert (`repository_dispatch`), or by hand | Exports the labelled live flights, runs the DVC pipeline and registers the new model in MLflow; after an alert also opens (or updates) a PR with the new `dvc.lock`; if the model passed the quality gate, runs `promote.yml` |
 | [retune.yml](retune.yml) | Every day at 04:30 UTC, or by hand | Re-tunes the `@production` model's decision weights on the newest labelled live flights (`src/retune.py`); registers and promotes it (`promote.yml`, which redeploys the API) only if it beats production in 95% of bootstrap resamples of the gate's flights. Never runs at the same time as `train.yml` |
 | [deploy.yml](deploy.yml) | Called by `ci.yml` on `main`, or by hand | Runs an API image on VM2 with the `@production` model, checks it, rolls back if it fails |
 | [promote.yml](promote.yml) | Called by `train.yml` or `retune.yml` when the new model passed the quality gate, or by hand | Moves `@production` to the `@staging` model (one that passed the quality gate in `train.py`), then runs `deploy.yml` with the API image already running |
@@ -137,7 +137,26 @@ the results come from a clean, known environment instead of someone's laptop.
 5. **Push outputs** (`dvc push`): uploads the new outputs to VM1.
 6. **Report**: the run's summary page shows what changed in `dvc.lock`, and the
    new `dvc.lock` is saved as a downloadable artifact (`dvc-lock`).
-7. **Remove SSH key**: deletes the key file, even if an earlier step failed.
+7. **Open a PR with the new `dvc.lock`** (only after a Grafana alert): a
+   `repository_dispatch` run always runs on the default branch (`main`), which only
+   takes changes through pull requests. So the run force-pushes the new `dvc.lock`
+   to the branch `retrain/dvc-lock`, starts `ci.yml` on it, and opens a PR from it
+   into `main`. If that PR is already open, the push just updates it, so there is
+   only ever one, holding the newest retrain. Merge it to version the live dataset
+   with the code, then bring `dev` up to date as usual. Promotion doesn't wait for it.
+8. **Remove SSH key**: deletes the key file, even if an earlier step failed.
+
+About the PR step:
+
+- It needs **Settings → Actions → General → Allow GitHub Actions to create and
+  approve pull requests** turned on.
+- It calls the REST API with `curl`, not the `gh` CLI, so the runner needs nothing extra.
+- Pushes and PRs made with the run's own token don't start other workflows, so
+  `ci.yml` wouldn't run on the PR by itself. The step starts it with a
+  `workflow_dispatch` (the one event the run's token may trigger). Its checks land on
+  the PR's commit, so they count as the PR's required checks.
+- Merging the PR doesn't retrain: `dvc.lock` isn't in the paths that start `train.yml`
+  on `main`. It does redeploy the API (`ci.yml` on `main`), with the same code and model.
 
 Other details:
 
