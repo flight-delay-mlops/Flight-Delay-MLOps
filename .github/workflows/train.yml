@@ -9,7 +9,7 @@ on:
       - "src/**"
       - "api/features.py"
       - "dvc.yaml"
-      - "dvc.lock"
+      # Not dvc.lock: a commit of only dvc.lock is the retrain PR below, whose training already ran
       - "params.yaml"
       - "data/*.dvc"
       - "requirements.txt"
@@ -39,7 +39,9 @@ jobs:
     runs-on: [self-hosted, Linux, X64, deploy]
     timeout-minutes: 60
     permissions:
-      contents: write  # commit dvc.lock after a retrain
+      contents: write        # push the retrain/dvc-lock branch after a retrain
+      pull-requests: write   # open its PR into the default branch
+      actions: write         # start ci.yml on that branch, so the PR gets its checks
     outputs:
       # "passed" or "failed", written by src/train.py; empty if DVC didn't need to retrain
       quality_gate: ${{ steps.pipeline.outputs.quality_gate }}
@@ -144,21 +146,58 @@ jobs:
           name: dvc-lock
           path: dvc.lock
 
-      - name: Commit dvc.lock
+      - name: Open a PR with the new dvc.lock
         # After a retrain, version the new live dataset (pushed above) with the code that used
-        # it. A push made with the run's own token doesn't start other workflows, so this
-        # doesn't train or deploy again
+        # it. The default branch (where repository_dispatch runs) only takes changes through
+        # PRs, so the new dvc.lock goes into one standing PR from retrain/dvc-lock, which every
+        # retrain updates. Pushes and PRs made with the run's own token don't start other
+        # workflows, so this doesn't train or deploy again. Uses the REST API with curl rather
+        # than the gh CLI, which the self-hosted runner may not have
         if: github.event_name == 'repository_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add dvc.lock
           if git diff --cached --quiet; then
             echo "dvc.lock unchanged, nothing to commit"
             exit 0
           fi
+          branch="retrain/dvc-lock"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
           git commit -m "Retrain on the live flights: update dvc.lock"
-          git push
+          # Replaces the previous retrain's commit: the PR always holds just the newest dvc.lock
+          git push --force origin "$branch"
+
+          api() {
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" "$@"
+          }
+          # The push above doesn't start ci.yml (it was made with the run's own token), but a
+          # workflow_dispatch does. Its checks land on the pushed commit, so they show on the PR
+          # and count as its required checks
+          api -X POST "https://api.github.com/repos/$REPO/actions/workflows/ci.yml/dispatches" \
+            -d "{\"ref\": \"$branch\"}"
+          echo "Started CI on $branch"
+          open_prs=$(api "https://api.github.com/repos/$REPO/pulls?head=$OWNER:$branch&base=$BASE&state=open" \
+            | python -c "import json, sys; print(len(json.load(sys.stdin)))")
+          if [ "$open_prs" -gt 0 ]; then
+            echo "The open PR from $branch now holds this run's dvc.lock" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body=$(python -c "import json, os; print(json.dumps({
+              'title': 'Retrain on the live flights: update dvc.lock',
+              'head': '$branch', 'base': os.environ['BASE'],
+              'body': 'The live dataset and model of the newest retrain. Updated by every '
+                      'retrain until merged. Run: ' + os.environ['RUN_URL']}))")
+          url=$(api -X POST "https://api.github.com/repos/$REPO/pulls" -d "$body" \
+            | python -c "import json, sys; print(json.load(sys.stdin)['html_url'])")
+          echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove SSH key
         if: always()
