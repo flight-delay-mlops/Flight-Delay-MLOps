@@ -225,3 +225,6 @@ data/zips/
 # Local MLflow files, created when MLflow runs without a server address
 mlflow.db
 mlruns/
+
+# The API's live flights (api/live.py), created when it runs locally
+live.db

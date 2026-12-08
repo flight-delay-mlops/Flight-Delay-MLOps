@@ -175,8 +175,18 @@ jobs:
           git push --force origin "$branch"
 
           api() {
-            curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Accept: application/vnd.github+json" "$@"
+            # Prints the response. On an HTTP error, logs GitHub's own message and fails
+            # (curl -f would hide the message)
+            local out code
+            out=$(curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" "$@") || return 1
+            code=${out##*$'\n'}
+            out=${out%$'\n'*}
+            if [ "$code" -ge 400 ]; then
+              echo "::error::GitHub API answered HTTP $code: $out" >&2
+              return 1
+            fi
+            printf '%s' "$out"
           }
           # The push above doesn't start ci.yml (it was made with the run's own token), but a
           # workflow_dispatch does. Its checks land on the pushed commit, so they show on the PR
@@ -184,8 +194,8 @@ jobs:
           api -X POST "https://api.github.com/repos/$REPO/actions/workflows/ci.yml/dispatches" \
             -d "{\"ref\": \"$branch\"}"
           echo "Started CI on $branch"
-          open_prs=$(api "https://api.github.com/repos/$REPO/pulls?head=$OWNER:$branch&base=$BASE&state=open" \
-            | python -c "import json, sys; print(len(json.load(sys.stdin)))")
+          prs=$(api "https://api.github.com/repos/$REPO/pulls?head=$OWNER:$branch&base=$BASE&state=open")
+          open_prs=$(printf '%s' "$prs" | python -c "import json, sys; print(len(json.load(sys.stdin)))")
           if [ "$open_prs" -gt 0 ]; then
             echo "The open PR from $branch now holds this run's dvc.lock" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -195,8 +205,11 @@ jobs:
               'head': '$branch', 'base': os.environ['BASE'],
               'body': 'The live dataset and model of the newest retrain. Updated by every '
                       'retrain until merged. Run: ' + os.environ['RUN_URL']}))")
-          url=$(api -X POST "https://api.github.com/repos/$REPO/pulls" -d "$body" \
-            | python -c "import json, sys; print(json.load(sys.stdin)['html_url'])")
+          if ! pr=$(api -X POST "https://api.github.com/repos/$REPO/pulls" -d "$body"); then
+            echo "::error::Couldn't open the PR. On HTTP 403 'GitHub Actions is not permitted to create or approve pull requests', turn on Settings → Actions → General → Allow GitHub Actions to create and approve pull requests (in the organization's settings first, if it is greyed out). $branch is pushed: open its PR by hand meanwhile"
+            exit 1
+          fi
+          url=$(printf '%s' "$pr" | python -c "import json, sys; print(json.load(sys.stdin)['html_url'])")
           echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove SSH key
