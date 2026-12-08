@@ -25,27 +25,76 @@ stages:
   train:
     cmd: python -m src.train
     deps:
+    - path: api/features.py
+      hash: md5
+      md5: 05180e8b1ccac1e63ddc764449720495
+      size: 7694
+    - path: data/features
+      hash: md5
+      md5: 4a5cf56d6a35f2a14173a3f140f8e5a3.dir
+      size: 33029997
+      nfiles: 4
+    - path: data/live.parquet
+      hash: md5
+      md5: 8848df2af50a1f1a4448ed369b064f69
+      size: 4616269
     - path: data/prepared
       hash: md5
       md5: c473239607601231199f395bd8421eba.dir
       size: 125025830
       nfiles: 2
+    - path: monitor/drift.py
+      hash: md5
+      md5: 044e294788d437789eb882b756b6aba9
+      size: 2520
+    - path: src/fdt.py
+      hash: md5
+      md5: c0d47e8fed70ddc373cf5c87b0438c9f
+      size: 4350
+    - path: src/features.py
+      hash: md5
+      md5: bd11be988faa0a5e65c166b38dca9ee3
+      size: 6481
+    - path: src/forest.py
+      hash: md5
+      md5: 53eb650d65d32a30c3a0c2b2d8b17c61
+      size: 1748
+    - path: src/models.py
+      hash: md5
+      md5: 37a13c91fa6e0986a2b8d50b8b8d4d75
+      size: 9923
     - path: src/train.py
       hash: md5
-      md5: 3576d7545b9833d826428658015624c9
-      size: 3002
+      md5: 7468d375c00f1f600b52b7c4ff0d0420
+      size: 15787
     params:
       params.yaml:
         train:
-          strategy: most_frequent
+          model: decision_forest
+          imbalance: decision_weights
+          class_weight_power: 0.6
+          sample_rows: 1000000
           seed: 42
+          gate_min_rows: 20000
+          gate_min_days: 7
+          gate_margin: 0.005
+          retune_confidence: 0.95
+          tune_min_rows: 20000
+          tune_max_days: 60
+          tune_fallback_days: 91
+          tune_rows: 200000
+          fit_on_holdout: true
   features:
     cmd: python -m src.features
     deps:
     - path: api/features.py
       hash: md5
-      md5: 717199308ac42debd305f31f8ef23538
-      size: 5118
+      md5: 05180e8b1ccac1e63ddc764449720495
+      size: 7694
+    - path: data/live.parquet
+      hash: md5
+      md5: 8848df2af50a1f1a4448ed369b064f69
+      size: 4616269
     - path: data/raw
       hash: md5
       md5: 45a8ef1f51810686209c5bd373d5f641.dir
@@ -53,11 +102,23 @@ stages:
       nfiles: 24
     - path: src/features.py
       hash: md5
-      md5: f23b56bcfc8e5da4cec514cc03b638ad
-      size: 2680
+      md5: bd11be988faa0a5e65c166b38dca9ee3
+      size: 6481
     outs:
     - path: data/features
       hash: md5
-      md5: e3359c6a788ee02200247252be7becd0.dir
-      size: 32285726
-      nfiles: 3
+      md5: 4a5cf56d6a35f2a14173a3f140f8e5a3.dir
+      size: 33029997
+      nfiles: 4
+  export_live:
+    cmd: python -m src.export_live
+    deps:
+    - path: src/export_live.py
+      hash: md5
+      md5: 71c8ea65b42909d446f7b293d81d2884
+      size: 3265
+    outs:
+    - path: data/live.parquet
+      hash: md5
+      md5: 8848df2af50a1f1a4448ed369b064f69
+      size: 4616269
