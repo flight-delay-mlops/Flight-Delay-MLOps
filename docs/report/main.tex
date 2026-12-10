@@ -1,0 +1,233 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tabularx}
+\usepackage{parskip}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{End-to-End MLOps Pipeline for Flight Delay Severity Prediction\\[4pt]
+\large Technical report, Advanced Artificial Intelligence Laboratory 2026/2027}
+\author{Nuno Batista \and Tiago Silva \and Francisco Lapa Silva \and Jo\~ao Coelho}
+\date{11 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We built a service that labels US domestic flights as on time, moderately delayed or severely delayed, using only what is known before departure. It has served the course leaderboard since 30 November. A forest of five soft oblique trees reaches a macro-F1 of 0.42 on the July to December 2023 holdout. The production model is trained on all of 2022--2023 plus the older labelled live flights, and gated on the newest ones. DVC versions the data, MLflow tracks runs and holds the model registry, GitHub Actions on a self-hosted runner tests, trains and deploys, and Prometheus and Grafana monitor the service. Alerts on live performance, subgroup degradation and drift start a retrain, and a new model reaches production only if it beats the current one on the newest live flights. Between 22 October and 10 December the registry received 28 model versions; 7 passed the gate.
+\end{abstract}
+
+\section{Introduction}
+
+The assignment asks for a classifier of arrival delay severity and, above all, for the engineering that keeps it reproducible, automated and monitored while it serves a client whose data drifts. Our client was the course's central server, which sent batches of 2024 flights to our \code{/classify} endpoint and released their true labels a few hours later.
+
+We treated the model as one part of the system and spent most of the effort on the loop around it, in which the live labels feed both the dashboard and the next model. Figure~\ref{fig:architecture} shows the whole system.
+
+The code is at \url{https://github.com/flight-delay-mlops/Flight-Delay-MLOps}.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/architecture.pdf}
+  \caption{Architecture. GitHub holds the code and runs the workflows on the self-hosted runner in VM2: a retrain (\code{dvc repro}) on a push to \code{main} or on an alert, a re-tune of the decision weights every day, and the deployment of the API. VM1 keeps the MLflow server and the DVC store. The leaderboard sends flights to \code{/classify} and their labels to \code{/labels}; the API stores both in \code{live.db}, which the monitor turns into metrics for Prometheus. Grafana posts alerts to Discord and, for the three model alerts, starts a retrain (dashed). Training also reads \code{live.db} to add the labelled live flights to its data.}
+  \label{fig:architecture}
+\end{figure}
+
+\section{Dataset and preprocessing}
+
+We used the BTS Airline On-Time Performance data for 2022 and 2023, 24 monthly files (253\,MB compressed) that we published once as a Hugging Face dataset and track with DVC (\code{data/raw.dvc}). The \code{prepare} stage reads each month with only the columns it needs, drops cancelled and diverted flights and those without an arrival delay, and labels the rest from \code{ARR\_DELAY}: under 15 minutes is \code{on\_time}, 15 to 59 is \code{moderate\_delay}, 60 or more is \code{severe\_delay}. It processes one month at a time and appends to Parquet, so memory stays at about one month of data on the 4\,GB runner.
+
+Leakage was the first design constraint. Of the 20 columns we downloaded we keep an explicit list of 14 that exist before the scheduled departure (date, airline, flight number, tail number, origin and destination with their states, scheduled times and time blocks, scheduled elapsed time, distance). Outcome columns are read only to filter and label, and a test fails if any of them reaches the prepared data.
+
+The split is by time. Flights before 1 July 2023 train (9,811,971 flights) and the rest validate (3,463,444). A random split would put flights of the same day, which share weather and knock-on delays, on both sides and make the model look better than it is. The classes are unbalanced: 78.6\% of the training flights are on time, 14.3\% moderately and 7.2\% severely late, and the always-on-time baseline already has 81.0\% accuracy on validation with a macro-F1 of only 0.298. Macro-F1 is the leaderboard's metric and ours, since it weighs the two delay classes as much as the on-time one.
+
+\section{Model and training strategy}
+
+\subsection{Features}
+
+The model sees three kinds of input, all known before departure:
+
+\begin{itemize}
+  \item airline, origin, destination and departure hour block, one-hot encoded (unseen values become all zeros, so a new airport cannot break the API);
+  \item distance and six delay rates: average arrival delay and share of flights 15 or more minutes late over the 30 days before the flight, for its origin airport, airline and route;
+  \item calendar features from the date: day of the week, month, and days to the nearest US federal holiday (capped at 14). In the training flights 24\% of Friday flights were late against 18\% on Tuesdays, and 27\% in December against 16\% in October.
+\end{itemize}
+
+The delay rates carry history, so they are where training/serving skew is most likely. We defined them once, with Feast. Offline, the \code{features} DVC stage computes, for every airport, airline, route and day, the rates over a rolling window of the 30 days before that day; training joins each flight to the window that ends the day before its date, so no flight sees its own delay. Online, the API's Feast store starts with the last 30 days of 2023 and adds every outcome that \code{/labels} delivers, so the rates follow the 2024 flights being predicted. All encoding lives inside the saved scikit-learn pipeline, so the API applies exactly the transformations of training.
+
+\subsection{Models}
+
+We added models one at a time and kept each as an option of \code{train.model} in \code{params.yaml}, so every comparison in MLflow is one parameter apart. The two dummy baselines came first (macro-F1 0.298 always on time, 0.333 stratified random), then a logistic regression with balanced class weights (0.348, later 0.377 with the delay rates). The final model is a forest of five soft oblique decision trees of depth 5, written in TensorFlow after the oblique decision forests of Chowdhury et al.~\cite{chowdhury2024}. Each node sends a flight left with probability $\sigma(\mathbf{w}^\top\mathbf{x}+b)$, a function of all inputs at once. Every flight reaches every leaf with some probability, and each leaf holds a softmax over the three classes, so each tree outputs class probabilities and the forest averages them. We chose this model for two reasons. First, it is small (five trees of 31 routing nodes each): it trains in minutes on the two-CPU runner and scores a batch of flights in a fraction of a second (Section~\ref{sec:incidents}). Second, it outputs probabilities. The decision weights of Section~\ref{sec:rare} need them, and they let the daily re-tune change two numbers without retraining the trees. We trained it with Adam for 3 epochs on 1,000,000 flights sampled uniformly from the training period. Giving recent months more weight did worse (0.411 to 0.420 for half-lives of 90 to 365 days, against 0.424 with uniform sampling), probably because the months being predicted resemble the same months a year earlier, which such a weighting plays down.
+
+\subsection{The rare classes}
+\label{sec:rare}
+
+Severe delays are almost never the most likely class for a flight, so a model that picks the most probable class rarely predicts them. Weighting each flight's loss by its inverse class frequency raised to a power helps; a power of 0.6 worked best. We use decision weights instead: the trees learn the true probabilities, and the label is $\arg\max_c w_c\,P(c\mid\mathbf{x})$, with $w_{\text{on\_time}}=1$ and the other two weights chosen by grid search (41 values from 0.5 to 20 each) on flights the model was not trained on. Table~\ref{tab:results} compares the two approaches on the full holdout. In a like-for-like run (both models fitted before April 2023), decision weights found 19.3\% of the moderate and 24.9\% of the severe delays, against 13.9\% and 16.7\% with weighted gradients, at a cost of 0.04 accuracy.
+
+\begin{table}[t]
+  \centering
+  \caption{Decision forest on the 3,463,444 holdout flights (July to December 2023), fitted on 1,000,000 flights with seed 42. The decision weights were tuned on April to June 2023 with the model fitted before April; the gradient-weighted model was fitted up to June. The always-on-time baseline is shown for scale.}
+  \label{tab:results}
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    & \textbf{Decision weights} & Gradients, 0.6 & Always on time \\
+    \midrule
+    Macro-F1          & \textbf{0.424} & 0.416 & 0.298 \\
+    Accuracy          & 0.726 & 0.762 & 0.810 \\
+    F1 on time        & 0.848 & 0.871 & 0.895 \\
+    F1 moderate delay & 0.219 & 0.172 & 0 \\
+    F1 severe delay   & 0.206 & 0.206 & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Validation design with live data}
+
+The best weights depend on the mix of delays, which changes with the season and the weather. So once live labels arrived, we changed the split. We cut the labelled live flights newest first by flight count rather than by days, so each part is large enough whatever the traffic. The newest 20,000 or more flights (and at least 7 days) form the quality gate, the 20,000 before them tune the decision weights, and the older live flights join the 2022--2023 sample for training. The 2023 holdout is then no longer needed to choose between models, so it becomes training data too. With too few live flights the pipeline falls back to the holdout as the gate and the 91 days before it (April to June 2023) for tuning, which is the setting of Table~\ref{tab:results}.
+
+A new model reaches \code{@staging} only if its macro-F1 on the gate beats \code{@production} by more than 0.005. That is about the noise of macro-F1 on 20,000 flights, so it is a conservative margin for the 80,000 to 120,000 flights the live gate held in practice. Every version is tagged \code{quality\_gate: passed} or \code{failed}. A daily workflow also re-tunes only the decision weights of the production trees on the newest flights. Since the old and new models then share the trees, this gate is paired: the new weights must win in 95\% of 1,000 bootstrap resamples of the gate's flights.
+
+\section{MLOps pipeline}
+
+\subsection{Code and data versioning}
+
+All work went through GitHub with the branch flow in \code{CONTRIBUTING.md}: feature, fix, experiment and chore branches merge into \code{dev} through reviewed pull requests, and \code{dev} merges into \code{main}, which deploys. By 10 December \code{main} had 134 commits and 67 merged pull requests, and CI ran 143 tests (data preparation, leakage, features, models, training gate, API contract and errors, labels, monitor and re-tune) plus \code{ruff} on each of them.
+
+The pipeline is a DVC graph of four stages, \code{export\_live}, \code{prepare}, \code{features} and \code{train}, with every setting in \code{params.yaml}. The DVC remote is a folder on VM1 reached over SSH, and \code{dvc.lock} records the hash of every input and output, so checking out a commit and running \code{dvc pull} gives the exact data that commit used. The first stage copies the labelled live flights out of the API's database into \code{data/live.parquet}, so DVC versions each retrain's live data like the historical files.
+
+\subsection{Experiment tracking and model registry}
+
+The MLflow server on VM1 stores runs, artifacts and the registry in a Docker volume behind basic authentication, with a separate \code{ci} user for the workflows. Every training run logs its parameters, the MD5 of its data, the tuned decision weights, which flights were used for tuning and gating, and both models' gate scores. When the holdout is not used for training, the run also logs its holdout macro-F1, accuracy, per-class F1 and confusion matrix. MLflow records the Git commit of each run, so a registry version leads back to its code, parameters and data. The model is saved with MLflow's scikit-learn flavour, along with the \code{src} code it imports and an input example; from that example MLflow derives the input schema it enforces when serving. Two artifacts are saved with each model: the base delay rates the API loads into its online store, and the drift reference the monitor compares against. The registry uses aliases rather than the deprecated stages: \code{@staging} is the last version that passed the gate and \code{@production} the one the API serves. It holds 28 versions, from the first stratified baseline on 22 October to the forest in production today (version 24); Table~\ref{tab:registry} lists the versions that went to production.
+
+\begin{table}[t]
+  \centering
+  \caption{Versions promoted to \code{@production}, from the logs of the workflows that promoted them. Each beat the production model of the time on the gate: version 8 on the 2023 holdout (its log records only its own score), the others on the newest labelled live flights. A re-tune keeps the trees of the version it starts from and changes only the decision weights. Version 13 was rolled back to version 10 on 7 December (Section~\ref{sec:incidents}).}
+  \label{tab:registry}
+  \small
+  \begin{tabular}{rlccl}
+    \toprule
+    Version & Promoted (UTC) & \multicolumn{2}{c}{Gate macro-F1} & Model \\
+    \cmidrule(lr){3-4}
+    & & new & production & \\
+    \midrule
+    8  & 29 Nov, 21:17 & 0.416 & --    & forest, gradients weighted with power 0.6 \\
+    10 & 1 Dec, 12:17  & 0.370 & 0.361 & forest with decision weights \\
+    13 & 6 Dec, 13:51  & 0.386 & 0.373 & re-tune of version 10 \\
+    14 & 7 Dec, 14:18  & 0.394 & 0.376 & retrained on 2022--2023 and the older live flights \\
+    24 & 8 Dec, 15:49  & 0.379 & 0.376 & re-tune of version 14 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{CI/CD and continuous training}
+
+Six workflows, all on our self-hosted runner because GitHub's runners cannot reach the DEI network:
+
+\begin{itemize}
+  \item \code{ci.yml}, on every pull request and push to \code{dev} and \code{main}: lint and tests, then it builds the API image and smoke-tests it (\code{/health} answers, a valid request without a model gets 503, an empty one 422). On \code{main} it publishes the image to GitHub's container registry, tagged with the commit SHA, and calls the deployment.
+  \item \code{deploy.yml}: pulls the image, swaps the container on VM2, waits for \code{/health} and sends a real flight to \code{/classify}. If that fails it starts the previous image again.
+  \item \code{train.yml}, on merges that touch the pipeline, on a Grafana alert or by hand: runs \code{dvc repro} in the training container, pushes the outputs and, after an alert, opens a pull request with the new \code{dvc.lock}, so Git records the live dataset of that retrain.
+  \item \code{retune.yml}, once a day: the paired re-tune of the decision weights described above.
+  \item \code{promote.yml}: points \code{@production} at the \code{@staging} version and redeploys. Training and re-tuning call it themselves when the gate passes, so a better model goes live without manual steps.
+  \item \code{monitoring.yml}: deploys the Prometheus and Grafana stack whenever its configuration changes.
+\end{itemize}
+
+We call \code{deploy.yml} as a reusable workflow from \code{ci.yml} instead of chaining it with \code{workflow\_run}, as the course tutorial does, because \code{workflow\_run} deploys the latest commit of the default branch rather than the one that was tested.
+
+Beyond testing, building and deploying the API, these workflows retrain the model when the pipeline changes or an alert fires, gate every new version against production, promote and redeploy a winner without manual steps, re-tune the decision weights every day, check each deployment with a real request, and push the data of each retrain to the DVC remote.
+
+\subsection{Serving}
+
+The API is a FastAPI application in its own image (Python 3.12, the same as training, since a pickled scikit-learn model may not load under another version), running as a non-root user with a Docker health check. It loads \code{models:/flight-delay@production} once at startup. \code{/classify} takes the raw BTS fields, ignores unknown columns, treats missing ones as null and returns one label per flight in order; malformed input gets a 422 that names the instance and the field, and a missing model a 503. Requests with a \code{request\_id} are stored with our predictions in \code{live.db}, a SQLite file on a Docker volume, and \code{/labels} later joins the true labels to them.
+
+\section{Monitoring and drift detection}
+
+\subsection{What we measure}
+
+The monitor is a separate small service that reads \code{live.db} (read-only) whenever Prometheus scrapes it, so slow or failing metrics never slow down predictions. It uses the live requests of the last 24 hours, the same window the leaderboard ranks on, and reports three groups of metrics:
+
+\begin{itemize}
+  \item performance on the flights whose labels have arrived: macro-F1, accuracy and severe-delay recall;
+  \item macro-F1 per airline and for the 20 busiest origin airports, each only once it has 200 labelled flights, since F1 on a few dozen flights with a rare severe class is mostly noise;
+  \item drift, as the Population Stability Index (PSI) of airline, origin, departure time block and distance (data drift), of our predictions, and of the true labels (label shift).
+\end{itemize}
+
+The PSI compares the share of live flights in each bin with the share in the production model's validation flights. These bins and shares are the drift reference saved with that model, so the comparison always matches the model being served. Concept drift, where the same kind of flight becomes more or less delayed, leaves no trace in the inputs and shows only as lower macro-F1, which is why performance has its own alerts. The API exports request counts, status codes and latency, and node-exporter the CPU, memory and disk of VM2, where the API, the monitoring stack and the CI runner share 4\,GB. Figure~\ref{fig:grafana} shows the dashboard, which Grafana provisions from files in the repository.
+
+\begin{figure}[p]
+  \centering
+  % Panels cropped from one dashboard screenshot (1600 x 1220 px, 1 px = 1 bp); trim = left bottom right top
+  \includegraphics[width=\textwidth,trim=16 1033 16 43,clip]{figures/grafana.png}\\[5pt]
+  \includegraphics[width=\textwidth,trim=16 691 541 233,clip]{figures/grafana.png}\\[5pt]
+  \includegraphics[width=0.92\textwidth,trim=16 349 804 575,clip]{figures/grafana.png}\\[5pt]
+  \includegraphics[width=0.92\textwidth,trim=804 349 16 575,clip]{figures/grafana.png}\\[5pt]
+  \includegraphics[width=\textwidth,trim=16 40 16 917,clip]{figures/grafana.png}\\[1pt]
+  {\footnotesize
+   \definecolor{psiblk}{RGB}{86,166,75}\definecolor{psidist}{RGB}{224,180,0}\definecolor{psicarr}{RGB}{87,148,242}
+   \definecolor{psiorig}{RGB}{250,100,0}\definecolor{psilabel}{RGB}{224,47,68}\definecolor{psipred}{RGB}{50,116,217}
+   \newcommand{\swatch}[1]{\textcolor{#1}{\rule[0.5ex]{1.4em}{1.5pt}}\,}
+   \swatch{psiblk}departure time block\quad \swatch{psidist}distance\quad \swatch{psicarr}airline\quad
+   \swatch{psiorig}origin\quad \swatch{psilabel}label\quad \swatch{psipred}prediction\par}
+  \caption{Grafana dashboard over 4 to 10 December. From the top: the current values, live performance, macro-F1 per airline and per origin airport, and the PSI of each monitored column against the validation flights of the \code{@production} model (legend below it); the flight counts and the API and VM2 rows are not shown. Red lines are alert thresholds. The gap in performance on 7 December is the outage of Section~\ref{sec:incidents}; the peak of the departure time block PSI on the same day is the false drift discussed there.}
+  \label{fig:grafana}
+\end{figure}
+
+\subsection{Alerts}
+
+Every alert goes to the team's Discord channel and fires only after its condition has held for a set time (Table~\ref{tab:alerts}). The wait depends on how quickly a problem costs us and how noisy its signal is. A dead service loses leaderboard requests every minute, while macro-F1 on a few hours of labels moves a lot by chance, and a subgroup's even more.
+
+\begin{table}[t]
+  \centering
+  \caption{Alert rules. The three model alerts also start a retrain.}
+  \label{tab:alerts}
+  \begin{tabularx}{\textwidth}{lXcc}
+    \toprule
+    Alert & Fires when & For & Retrain \\
+    \midrule
+    Live macro-F1 & below 0.30 & 2\,h & yes \\
+    Subgroup & an airline or airport 0.10 below the overall macro-F1 & 6\,h & yes \\
+    Drift & any PSI above 0.25, except the departure time block & 1\,h & yes \\
+    \code{/classify} failing & more than 5\% of requests answered 4xx or 5xx & 10\,min & \\
+    \code{/classify} slow & 95th-percentile latency above 10\,s (the leaderboard waits 30\,s) & 10\,min & \\
+    No traffic & no \code{/classify} request in an hour & 1\,h & \\
+    Service down & Prometheus cannot scrape the API, monitor or node-exporter & 5\,min & \\
+    VM2 memory, disk & above 90\% and 85\% & 10, 30\,min & \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The model alerts close the continuous training loop. Their Grafana contact point calls the GitHub API (\code{repository\_dispatch}) with a token limited to this repository, and that starts \code{train.yml}: it exports the labelled live flights, retrains on 2022--2023 plus those flights, and gates the result on the newest week. A winner is promoted and deployed automatically; a loser is logged and production stays as it was. Infrastructure alerts only reach Discord, since retraining cannot fix a dead container.
+
+\section{Results and discussion}
+\label{sec:incidents}
+
+On the holdout the forest with decision weights reaches a macro-F1 of 0.424. Live, on the gate's newest 80,000 to 120,000 labelled flights, the production models scored between 0.36 and 0.39, and the 24-hour window stood at 0.339 on 10 December. Part of the gap is the drift the course built into the data. The rest is that the model only sees the schedule, while most delays come from weather and from the aircraft's earlier flights, which none of our pre-departure features capture. The live labels paid off quickly. A re-tune on live flights (version 13) passed its gate at 0.386 against 0.373 for production, and the next retrain (version 14) at 0.394 against 0.376. Of the 20 versions gated on live flights, 4 passed (Table~\ref{tab:registry}).
+
+\textbf{A time-of-day drift that was not drift.} The leaderboard sends flights in order of departure time, about 1,000 per request. When the 24-hour window holds only a few thousand flights, they all leave in the same few hours of the day, while the validation flights cover whole days, so the PSI of the departure time block jumps although nothing has changed. This happened when live scoring started on 30 November (a PSI of 6.9 with 2,000 flights in the window, while the other inputs stayed below 0.04; it fell under 0.1 once the window held 20,000 flights), and again on 7 December, when the window emptied during the outage (Figure~\ref{fig:grafana}). With a full window it stays between 0.1 and 0.2. We kept the column on the dashboard but left it out of the drift alert, so a half-empty window cannot start a retrain.
+
+\textbf{An outage our alerts did not see.} On 6 December at about 14:00 UTC the daily re-tune promoted version 13. Its saved input schema expected integer distances, because its input example came from live flights and \code{pandas.read\_json} had turned their whole-number distances into integers. The API sends floats, so MLflow's schema enforcement rejected every request with a 422 until the next morning, about 19 hours and 260 requests. The gate had passed because it called the scikit-learn model directly, which never checks the schema. Our error alert watched only 5xx answers, so Grafana stayed quiet; a teammate spotted the type error and reported it on Discord. We rolled \code{@production} back to version 10 by moving the alias and restarting the API, then fixed the cause: the live export now casts distances to floats, and a test checks it. The error alert now counts 4xx as well, since for this client a 422 is a batch that cannot be scored.
+
+\textbf{A subgroup the overall score hid.} On 8 and 9 December the macro-F1 of flights from Denver fell from 0.30 to 0.08, while the overall stayed between 0.33 and 0.39 (the line that drops in the airport panel of Figure~\ref{fig:grafana}). It stayed more than 0.10 below the overall for longer than the subgroup alert's 6-hour wait, and was back at the overall level within a day.
+
+\textbf{A drift reference that does not follow a re-tune.} The daily re-tune changes the decision weights, and so the share of each predicted class, but it keeps the drift reference of the model whose trees it reuses, so after a re-tune the monitor compares the new model's predictions with the old model's. The fix is to recompute the prediction reference when the weights change; until then the prediction PSI is not to be trusted after a re-tune.
+
+\textbf{Cost.} The whole system runs on the two course VMs. A full retrain (the whole \code{dvc repro}, from exporting the live flights to the gate and registration) takes about 8 minutes on VM2's two CPUs: 7.8 to 8.5 minutes in eleven runs between 7 and 10 December. A re-tune that tests new decision weights takes 1.2 to 1.7 minutes. On 10 December, between the API's last deployment at 11:56 UTC and 22:00, it answered 54 of its 75 \code{/classify} requests (about 1,000 flights each) in under 0.25\,s and 72 in under 0.5\,s, using 490\,MB of memory. The latency panel shows 95th-percentile spikes above 10\,s while a training job runs next to the API. Moving training to a runner on VM1 would remove that contention; it is the first change we would make.
+
+\section{Conclusion}
+
+The parts of the project that held up in production were those that were automated and versioned end to end: every model and deployment can be traced to its MLflow run, commit and parameters. The failures came from the seams between parts that each worked on their own: a data type that changed between the export and the API, which only live traffic exposed, and a drift reference that does not follow a re-tuned model. An alert on what the client receives would have caught the first sooner, which is why the failed-request alert now counts 4xx answers. The second needs the drift reference recomputed whenever the decision weights change, which is our next fix.
+
+\begin{thebibliography}{9}
+\bibitem{chowdhury2024} S.~B.~R. Chowdhury, N.~Monath, A.~Beirami, R.~Kidambi, K.~A. Dubey, A.~Ahmed and S.~Chaturvedi. Enhancing group fairness in online settings using oblique decision forests. In \emph{The Twelfth International Conference on Learning Representations (ICLR)}, 2024. \url{https://openreview.net/forum?id=E1NxN5QMOE}.
+\end{thebibliography}
+
+\end{document}

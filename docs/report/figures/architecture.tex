@@ -1,0 +1,77 @@
+% Architecture of the flight delay service. Compile: pdflatex architecture.tex
+\documentclass[tikz,border=6pt]{standalone}
+\usetikzlibrary{positioning, arrows.meta, calc, fit, shapes.geometric}
+
+\begin{document}
+\begin{tikzpicture}[
+    >={Stealth[length=2.2mm,width=1.5mm]},
+    font=\small,
+    box/.style={draw, line width=0.5pt, fill=white, minimum width=3.3cm,
+                minimum height=1.05cm, align=center, inner xsep=7pt, inner ysep=5pt},
+    ext/.style={box, fill=gray!15},
+    db/.style={draw, line width=0.5pt, cylinder, shape border rotate=90, aspect=0.25,
+               fill=gray!8, minimum width=2.0cm, minimum height=1.05cm, align=center,
+               inner xsep=6pt},
+    group/.style={draw, dashed, line width=0.5pt, inner sep=0pt},
+    title/.style={font=\normalsize, anchor=south west, inner sep=3pt},
+    arr/.style={->, line width=0.55pt},
+    lab/.style={font=\scriptsize, inner sep=3pt}
+  ]
+
+% ---------------- GitHub ----------------
+\node[box] (repo)    at (1.8,9.5) {Repository\\[1pt]\scriptsize code, \texttt{params.yaml}, \texttt{dvc.lock}};
+\node[box] (actions) at (1.8,7.4) {Actions workflows\\[1pt]\scriptsize ci, train, retune,\\[-1pt]\scriptsize promote, deploy};
+\node[box] (cron)    at (1.8,5.4) {Schedule\\[1pt]\scriptsize daily};
+\node[box] (ghcr)    at (1.8,3.1) {Container registry\\[1pt]\scriptsize API image per commit};
+\draw[arr] (repo) -- (actions);
+\draw[arr] (cron) -- (actions);
+\node[group, fit={(-0.4,2.2) (4.0,10.4)}] (gh) {};
+\node[title] at (gh.north west) {GitHub};
+
+% ---------------- VM2 ----------------
+\node[box] (runner) at (7.4,7.4) {Runner \texttt{cpu}\\[1pt]\scriptsize self-hosted};
+\node[box] (train)  at (12.1,8.3) {Training container\\[1pt]\scriptsize \texttt{dvc repro}, quality gate};
+\node[box] (retune) at (12.1,6.55) {Daily re-tune\\[1pt]\scriptsize decision weights, paired gate};
+\node[box] (api)    at (7.4,4.3) {Inference API\\[1pt]\scriptsize FastAPI, Feast online store};
+\node[db]  (live)   at (7.4,2.0) {\scriptsize\texttt{live.db}};
+\node[box] (mon)    at (12.1,2.0) {Monitor\\[1pt]\scriptsize F1, subgroups, PSI};
+\node[box] (node)   at (7.4,-0.2) {node-exporter\\[1pt]\scriptsize CPU, memory, disk};
+\node[box] (prom)   at (12.1,-0.2) {Prometheus};
+\node[box] (graf)   at (12.1,-2.4) {Grafana\\[1pt]\scriptsize dashboard, alerts};
+\node[group, fit={(5.2,-3.35) (14.6,9.6)}] (vm2) {};
+\node[title] at (vm2.north west) {VM2 (2 CPU, 4 GB)};
+
+% ---------------- VM1 ----------------
+\node[db]  (dvc)    at (18.6,8.85) {\scriptsize DVC store};
+\node[box] (mlflow) at (18.6,7.0) {MLflow server\\[1pt]\scriptsize runs, model registry};
+\node[group, fit={(16.7,6.05) (20.5,10.0)}] (vm1) {};
+\node[title] at (vm1.north west) {VM1 (4 CPU, 8 GB)};
+
+% ---------------- outside ----------------
+\node[ext] (board)   at (18.6,4.15) {Leaderboard server};
+\node[ext] (discord) at (18.6,-2.4) {Discord channel};
+
+% ---------------- flows ----------------
+\draw[arr] (actions) -- node[lab, above] {jobs} (runner);
+\draw[arr] (runner.east) -- (train.west);
+\draw[arr] (runner.east) -- (retune.west);
+\draw[arr] (ghcr.east) -- ++(0.6,0) |- node[lab, pos=0.75, above=1pt] {image} (api.west);
+\draw[arr] (runner) -- node[lab, left] {deploy} (api);
+\draw[<->, line width=0.55pt] (train.north east) ++(0,-0.25) -- node[lab, above, sloped] {pull, push} (dvc.west);
+\draw[arr] (train.east) -- node[lab, above, sloped] {log, register} ($(mlflow.west)+(0,0.2)$);
+\draw[<->, line width=0.55pt] (retune.east) -- node[lab, below, sloped] {weights} ($(mlflow.west)+(0,-0.2)$);
+\draw[arr] (mlflow.south) -- ++(0,-1.05) -| node[lab, pos=0.25, above] {\texttt{@production} model at startup} ($(api.north)+(0.9,0)$);
+\draw[arr] (board.west) -- node[lab, pos=0.45, above] {\texttt{/classify}, \texttt{/labels}} ($(api.east)+(0,-0.15)$ |- board.west);
+\draw[arr] (api) -- node[lab, right] {requests, labels} (live);
+\draw[arr] (live) -- node[lab, above] {read-only} (mon);
+\draw[arr] (mon) -- (prom);
+\draw[arr] (node) -- (prom);
+\draw[arr] ($(api.south east)+(0,0.25)$) -- ++(5.35,0) node[lab, pos=0.45, below] {\texttt{/metrics}} |- (prom.east);
+\draw[arr] (prom) -- (graf);
+\draw[arr] (graf) -- node[lab, above] {alerts} (discord);
+\draw[->, dashed, line width=0.55pt] (graf.west) -- (0.2,-2.4) node[lab, pos=0.45, above] {retrain on alert (\texttt{repository\_dispatch})} -- (0.2,2.2);
+% training reads the labelled live flights (export_live); white halo where it crosses other arrows
+\draw[arr, preaction={draw, white, line width=3pt, -}] (live.west) -- (5.5,2.0) -- (5.5,9.2)
+  -- node[lab, below, pos=0.4] {labelled live flights (\texttt{export\_live})} (12.1,9.2) -- (train.north);
+\end{tikzpicture}
+\end{document}

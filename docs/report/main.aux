@@ -1,0 +1,36 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Dataset and preprocessing}{1}{section.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Architecture. GitHub holds the code and runs the workflows on the self-hosted runner in VM2: a retrain (\texttt  {dvc repro}) on a push to \texttt  {main} or on an alert, a re-tune of the decision weights every day, and the deployment of the API. VM1 keeps the MLflow server and the DVC store. The leaderboard sends flights to \texttt  {/classify} and their labels to \texttt  {/labels}; the API stores both in \texttt  {live.db}, which the monitor turns into metrics for Prometheus. Grafana posts alerts to Discord and, for the three model alerts, starts a retrain (dashed). Training also reads \texttt  {live.db} to add the labelled live flights to its data.}}{2}{figure.1}\protected@file@percent }
+\newlabel{fig:architecture}{{1}{2}{Architecture. GitHub holds the code and runs the workflows on the self-hosted runner in VM2: a retrain (\code {dvc repro}) on a push to \code {main} or on an alert, a re-tune of the decision weights every day, and the deployment of the API. VM1 keeps the MLflow server and the DVC store. The leaderboard sends flights to \code {/classify} and their labels to \code {/labels}; the API stores both in \code {live.db}, which the monitor turns into metrics for Prometheus. Grafana posts alerts to Discord and, for the three model alerts, starts a retrain (dashed). Training also reads \code {live.db} to add the labelled live flights to its data}{figure.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Model and training strategy}{2}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Features}{2}{subsection.3.1}\protected@file@percent }
+\citation{chowdhury2024}
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Decision forest on the 3,463,444 holdout flights (July to December 2023), fitted on 1,000,000 flights with seed 42. The decision weights were tuned on April to June 2023 with the model fitted before April; the gradient-weighted model was fitted up to June. The always-on-time baseline is shown for scale.}}{3}{table.1}\protected@file@percent }
+\newlabel{tab:results}{{1}{3}{Decision forest on the 3,463,444 holdout flights (July to December 2023), fitted on 1,000,000 flights with seed 42. The decision weights were tuned on April to June 2023 with the model fitted before April; the gradient-weighted model was fitted up to June. The always-on-time baseline is shown for scale}{table.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Models}{3}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}The rare classes}{3}{subsection.3.3}\protected@file@percent }
+\newlabel{sec:rare}{{3.3}{3}{The rare classes}{subsection.3.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Validation design with live data}{4}{subsection.3.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}MLOps pipeline}{4}{section.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Code and data versioning}{4}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}Experiment tracking and model registry}{4}{subsection.4.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Versions promoted to \texttt  {@production}, from the logs of the workflows that promoted them. Each beat the model then in production on the gate: version 8 on the 2023 holdout (its log prints only its own score), the others on the newest labelled live flights. A re-tune keeps the trees of the version it starts from and changes only the decision weights. Version 13 was rolled back to version 10 on 7 December (Section~\ref {sec:incidents}).}}{5}{table.2}\protected@file@percent }
+\newlabel{tab:registry}{{2}{5}{Versions promoted to \code {@production}, from the logs of the workflows that promoted them. Each beat the model then in production on the gate: version 8 on the 2023 holdout (its log prints only its own score), the others on the newest labelled live flights. A re-tune keeps the trees of the version it starts from and changes only the decision weights. Version 13 was rolled back to version 10 on 7 December (Section~\ref {sec:incidents})}{table.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}CI/CD and continuous training}{5}{subsection.4.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Serving}{5}{subsection.4.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Alert rules. The three model alerts also start a retrain.}}{6}{table.3}\protected@file@percent }
+\newlabel{tab:alerts}{{3}{6}{Alert rules. The three model alerts also start a retrain}{table.3}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Monitoring and drift detection}{6}{section.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}What we measure}{6}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}Alerts}{6}{subsection.5.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Grafana dashboard over 4 to 10 December. From the top: the current values, live performance, macro-F1 per airline and per origin airport, and the PSI of each monitored column against the validation flights of the \texttt  {@production} model (legend below it); the flight counts and the API and VM2 rows are not shown. Red lines are alert thresholds. The gap in performance on 7 December is the outage of Section~\ref {sec:incidents}; the peak of the departure time block PSI on the same day is the false drift discussed there.}}{7}{figure.2}\protected@file@percent }
+\newlabel{fig:grafana}{{2}{7}{Grafana dashboard over 4 to 10 December. From the top: the current values, live performance, macro-F1 per airline and per origin airport, and the PSI of each monitored column against the validation flights of the \code {@production} model (legend below it); the flight counts and the API and VM2 rows are not shown. Red lines are alert thresholds. The gap in performance on 7 December is the outage of Section~\ref {sec:incidents}; the peak of the departure time block PSI on the same day is the false drift discussed there}{figure.2}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Results and discussion}{8}{section.6}\protected@file@percent }
+\newlabel{sec:incidents}{{6}{8}{Results and discussion}{section.6}{}}
+\bibcite{chowdhury2024}{1}
+\@writefile{toc}{\contentsline {section}{\numberline {7}Conclusion}{9}{section.7}\protected@file@percent }
+\gdef \@abspage@last{9}
