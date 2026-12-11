@@ -31,13 +31,13 @@ stages:
       size: 7694
     - path: data/features
       hash: md5
-      md5: ae66afef062876a1951046dd2f310a85.dir
-      size: 33396021
+      md5: 52d344e3db21b2ef66ba8d797c3b9b0c.dir
+      size: 33561223
       nfiles: 4
     - path: data/live.parquet
       hash: md5
-      md5: e5fffb71e7088b00fa3ef6de04bf2c39
-      size: 5652434
+      md5: 49f92e738286947b52375f6238792d56
+      size: 5867982
     - path: data/prepared
       hash: md5
       md5: c473239607601231199f395bd8421eba.dir
@@ -93,8 +93,8 @@ stages:
       size: 7694
     - path: data/live.parquet
       hash: md5
-      md5: e5fffb71e7088b00fa3ef6de04bf2c39
-      size: 5652434
+      md5: 49f92e738286947b52375f6238792d56
+      size: 5867982
     - path: data/raw
       hash: md5
       md5: 45a8ef1f51810686209c5bd373d5f641.dir
@@ -107,8 +107,8 @@ stages:
     outs:
     - path: data/features
       hash: md5
-      md5: ae66afef062876a1951046dd2f310a85.dir
-      size: 33396021
+      md5: 52d344e3db21b2ef66ba8d797c3b9b0c.dir
+      size: 33561223
       nfiles: 4
   export_live:
     cmd: python -m src.export_live
@@ -120,5 +120,5 @@ stages:
     outs:
     - path: data/live.parquet
       hash: md5
-      md5: e5fffb71e7088b00fa3ef6de04bf2c39
-      size: 5652434
+      md5: 49f92e738286947b52375f6238792d56
+      size: 5867982
